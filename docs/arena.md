@@ -4,7 +4,7 @@ An Arena is a trusted, independently maintained directory. Set ARENA_DIR to its 
 
 ## Manifest
 
-Required string fields: name, version, openapi. Optional: database (directory of JSON collections; default database), bindings (map operationId or METHOD /path to relative .js/.mjs file exporting a default handler), hooks (array of default hook objects). Unknown top-level fields are rejected. Explicit paths must exist and resolve inside the Arena, including symlinks. Each collection file contains an array of JSON objects; filename without .json is the collection name. No runtime file writes. Trusted handlers are not sandboxed.
+Required string fields: name, version, openapi. Optional: database (directory of JSON collections; default database), bindings (map operationId or METHOD /path to relative .js/.mjs file exporting a default handler), hooks (array of startup hook objects for Default Host only). Unknown top-level fields are rejected. Explicit paths must exist and resolve inside the Arena, including symlinks. Each collection file contains an array of JSON objects; filename without .json is the collection name. No runtime file writes. Trusted handlers are not sandboxed.
 
 Example:
 
