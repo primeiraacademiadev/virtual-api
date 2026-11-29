@@ -7,6 +7,7 @@ import formatsModule from 'ajv-formats';
 import type {FormatsPlugin} from 'ajv-formats';
 import {parse} from 'yaml';
 import {fail,clone} from './state.ts';
+import type {ArenaManifest,Handler} from '../../arena-sdk/index.ts';
 const addFormats=formatsModule as unknown as FormatsPlugin;
 const methods=['get','post','put','patch','delete','head','options','trace'];
 const object=(x:any)=>x!==null&&typeof x==='object'&&!Array.isArray(x);
@@ -74,7 +75,7 @@ export async function loadArena(directory:string){
    const bodySchema=op.requestBody?.content?.['application/json']?.schema;
    const bodyCheck=bodySchema?strict.compile(schema(bodySchema)):null;
    const responseChecks=Object.fromEntries(Object.entries<any>(op.responses??{}).filter(([k])=>!k.startsWith('x-')).map(([k,r])=>[k,r.content?.['application/json']?.schema?strict.compile(schema(r.content['application/json'].schema)):null]));
-   let handler:any;const routeKey=method.toUpperCase()+' '+path;const direct=manifest.bindings?.[id],route=manifest.bindings?.[routeKey];if(id!==routeKey&&direct&&route)throw Error('Duplicate handler binding '+id);const file=direct??route;
+   let handler:Handler|undefined;const routeKey=method.toUpperCase()+' '+path;const direct=manifest.bindings?.[id],route=manifest.bindings?.[routeKey];if(id!==routeKey&&direct&&route)throw Error('Duplicate handler binding '+id);const file=direct??route;
    if(file){if(!/\.(mjs|js)$/.test(file))throw Error('Unsupported handler file '+file);handler=(await import(pathToFileURL(await safe(file)).href)).default;if(typeof handler!=='function')throw Error('Invalid handler '+id)}
    const regex=new RegExp('^/'+pattern+(segments.length?'/?':'')+'$');
    for(const other of operations)if(other.method===method.toUpperCase()&&overlap(other.segments,segments)&&other.names.length===names.length)throw Error('Ambiguous routes '+other.path+' and '+path);
@@ -87,7 +88,7 @@ export async function loadArena(directory:string){
  const seed:Record<string,any[]>=Object.create(null);const dbPath=manifest.database??'database';
  let files:string[]=[];try{files=await readdir(await safe(dbPath))}catch(e:any){if(e.code!=='ENOENT'||manifest.database!==undefined)throw e}
  for(const f of files.sort())if(f.endsWith('.json')){const name=f.slice(0,-5);if(!/^[\w-]{1,100}$/.test(name))throw Error('Invalid collection name '+name);const rows=await read(dbPath+'/'+f);if(!Array.isArray(rows)||rows.some(r=>!object(r)))throw Error('Collection must contain JSON objects '+name);seed[name]=rows}
- return {manifest,doc,operations,seed};
+ return {manifest:manifest as ArenaManifest,doc,operations,seed};
 }
 export function validate(operation:any,request:any){
  for(const {p,check} of operation.validators){const source=request[p.in==='header'?'headers':p.in==='path'?'params':p.in];const key=p.in==='header'?p.name.toLowerCase():p.name;const v=source?.[key];if(v===undefined){if(p.required)fail(400,'Missing '+p.name);continue}if(typeof v!=='string'||!check(v))fail(400,'Invalid '+p.name)}

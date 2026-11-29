@@ -1,5 +1,12 @@
 name: CI
-on: [push, pull_request]
+on:
+  push:
+  pull_request:
+  workflow_call:
+    inputs:
+      release_ref:
+        type: string
+        required: true
 permissions:
   contents: read
 jobs:
@@ -8,6 +15,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
+          ref: ${{ inputs.release_ref || github.sha }}
           fetch-depth: 0
           persist-credentials: false
       - name: Gitleaks - reachable Git history
@@ -17,11 +25,19 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.release_ref || github.sha }}
+          persist-credentials: false
       - uses: actions/setup-node@v4
         with:
           node-version: '24'
       - run: npm ci --ignore-scripts
+      - run: node scripts/check-release-version.mjs
       - run: npm run typecheck
+      - name: Verify publishable Client SDK
+        run: node scripts/check-client-package.mjs
+      - name: Verify publishable Arena SDK
+        run: node scripts/check-arena-package.mjs
       - run: npm test
       - run: npm run build
       - run: docker build -t virtual-api:ci .
@@ -40,6 +56,9 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.release_ref || github.sha }}
+          persist-credentials: false
       - uses: actions/setup-node@v4
         with:
           node-version: '24'

@@ -1,0 +1,121 @@
+name: Release
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Existing version tag on main (vMAJOR.MINOR.PATCH)'
+        required: true
+        type: string
+      target:
+        description: 'Publish only the selected artifacts'
+        required: true
+        default: npm
+        type: choice
+        options:
+          - npm
+          - docker
+          - all
+permissions:
+  contents: read
+concurrency:
+  group: release-${{ inputs.tag || github.ref_name }}
+  cancel-in-progress: false
+jobs:
+  guard:
+    runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.version.outputs.tag }}
+      version: ${{ steps.version.outputs.version }}
+      sha: ${{ steps.version.outputs.sha }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          ref: ${{ inputs.tag || github.ref_name }}
+          persist-credentials: false
+      - id: version
+        env:
+          TAG: ${{ inputs.tag || github.ref_name }}
+        run: |
+          set -euo pipefail
+          [[ "$TAG" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]
+          git show-ref --verify "refs/tags/$TAG"
+          test "$(git rev-parse HEAD)" = "$(git rev-parse "refs/tags/$TAG^{commit}")"
+          git merge-base --is-ancestor HEAD origin/main
+          VERSION=$(node scripts/check-release-version.mjs "$TAG")
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+  acceptance:
+    needs: guard
+    uses: ./.github/workflows/ci.yml
+    with:
+      release_ref: ${{ needs.guard.outputs.sha }}
+  docker:
+    needs: [guard, acceptance]
+    if: github.event_name == 'push' || inputs.target == 'docker' || inputs.target == 'all'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.guard.outputs.sha }}
+          persist-credentials: false
+      - name: Publish immutable OCI version
+        env:
+          VERSION: ${{ needs.guard.outputs.version }}
+          REVISION: ${{ needs.guard.outputs.sha }}
+          TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          IMAGE=ghcr.io/primeiraacademiadev/virtual-api
+          echo "$TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          if docker manifest inspect "$IMAGE:$VERSION" >/dev/null 2>&1; then
+            echo "Version already exists; refusing to overwrite"
+            exit 1
+          fi
+          docker build --label "org.opencontainers.image.source=https://github.com/primeiraacademiadev/virtual-api" --label "org.opencontainers.image.version=$VERSION" --label "org.opencontainers.image.revision=$REVISION" -t "$IMAGE:$VERSION" .
+          docker push "$IMAGE:$VERSION"
+          docker pull "$IMAGE:$VERSION"
+          docker image inspect "$IMAGE:$VERSION" --format '{{index .RepoDigests 0}}' >> "$GITHUB_STEP_SUMMARY"
+  npm:
+    needs: [guard, acceptance]
+    if: github.event_name == 'workflow_dispatch' && (inputs.target == 'npm' || inputs.target == 'all') || github.event_name == 'push' && vars.NPM_TRUSTED_PUBLISHING == 'true'
+    runs-on: ubuntu-latest
+    environment: npm-release
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.guard.outputs.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - run: npm ci --ignore-scripts
+      - name: Require OIDC-capable npm CLI
+        run: node -e "const [a,b,c]=require('child_process').execSync('npm --version').toString().trim().split('.').map(Number);if(a<11||a===11&&(b<5||b===5&&c<1))process.exit(1)"
+      - name: Publish SDKs via trusted publishing
+        env:
+          VERSION: ${{ needs.guard.outputs.version }}
+        run: |
+          set -euo pipefail
+          npm --version
+          for SDK in client-sdk arena-sdk; do
+            PACKAGE="@virtual-api/$SDK"
+            if npm view "$PACKAGE@$VERSION" version --registry=https://registry.npmjs.org >/dev/null 2>&1; then
+              echo "$PACKAGE@$VERSION already exists; skipping"
+              continue
+            fi
+            npm publish --workspace "$PACKAGE" --access public --registry=https://registry.npmjs.org --provenance
+          done
+          for SDK in client-sdk arena-sdk; do
+            test "$(npm view "@virtual-api/$SDK@$VERSION" version --registry=https://registry.npmjs.org)" = "$VERSION"
+          done

@@ -1,6 +1,6 @@
 # Management SDK and standalone acceptance
 
-The MIT-licensed TypeScript SDK uses the public management API. It is currently a source workspace, not a published npm package; Node 24 can execute it with native type stripping. Copy or vendor the SDK source under its license, or import from the repository. No engine imports are needed. The engine and console retain their separate licensing.
+The MIT-licensed TypeScript SDK uses the public management API. The SDK is prepared as a public ESM npm package with compiled JavaScript and TypeScript declarations. Until registry publication, build and pack it locally with npm pack --workspace @virtual-api/client-sdk and install the resulting tarball. After publication use npm install @virtual-api/client-sdk@0.1.0. No engine imports or TypeScript runtime loader are needed by consumers. The engine and console retain their separate licensing.
 
 ## Start
 

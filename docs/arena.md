@@ -23,3 +23,7 @@ When no handler is bound, select the lowest explicit 2xx response, then 2XX, the
 ## Verification
 
 tests/arena.test.ts covers contract-only loading, manifest failures, external references, ambiguous paths, unsupported media, strict body validation, automatic defaults, HTTP 501, listener separation and unchanged contract files. Browser acceptance remains issue #11.
+
+## Independent TypeScript development
+
+Use @virtual-api/arena-sdk for manifest and handler types. Compile handlers to .mjs or ESM .js before mounting or copying the Arena into the engine image. Use import type to avoid any SDK runtime dependency. See [Arena SDK README](../packages/arena-sdk/README.md). The npm package is prepared locally; registry publication is tracked separately.

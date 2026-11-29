@@ -12,12 +12,12 @@ import {join} from 'node:path';
 const status=(n:number)=>(e:any)=>e.status===n;
 function fixture(timeoutMs=1000){
  const db=new Database(),events:any[]=[],controller=new AbortController();
- const run=(handler:Handler)=>runHandler({handler,request:{body:{name:'synthetic'}},db,operation:{operationId:'create'},meta:{virtualHost:'host',virtualClient:'client',testUuid:'test',transactionId:'tx',operationId:'create'},signal:controller.signal,guard:()=>{},timeoutMs,log:(event,details)=>events.push({event,...details})});
+ const run=(handler:Handler)=>runHandler({handler,request:{method:'POST',path:'/items',rawPath:'/items',params:{},query:{},headers:{},body:{name:'synthetic'}},db,operation:{operationId:'create'},meta:{virtualHost:'host',virtualClient:'client',testUuid:'test',transactionId:'tx',operationId:'create'},signal:controller.signal,guard:()=>{},timeoutMs,log:(event,details)=>events.push({event,...details})});
  return {db,events,controller,run};
 }
 test('async handler receives correlated context and CRUD; context closes on success',async()=>{
  const f=fixture();let saved!:HandlerContext;
- const response=await f.run(async ctx=>{saved=ctx;assert.equal(ctx.virtualHost,'host');assert.equal(ctx.client.testUuid,'test');assert.equal(ctx.transactionId,'tx');await wait(1);const c=ctx.database.collection('items');c.insert(ctx.request.body);c.update({name:'synthetic'},{active:true});ctx.logger('CUSTOM_EVENT');return {status:201,headers:{'x-test':'ok'},body:c.findOne()}});
+ const response=await f.run(async ctx=>{saved=ctx;assert.equal(ctx.virtualHost,'host');assert.equal(ctx.client.testUuid,'test');assert.equal(ctx.transactionId,'tx');await wait(1);const c=ctx.database.collection('items');c.insert(ctx.request.body as {name:string});c.update({name:'synthetic'},{active:true});ctx.logger('CUSTOM_EVENT');return {status:201,headers:{'x-test':'ok'},body:c.findOne()}});
  assert.equal(response.status,201);assert.deepEqual(response.body,{name:'synthetic',active:true});assert.equal(saved.signal.aborted,true);
  assert.throws(()=>saved.database.collection('items').insert({late:true}),status(410));assert.throws(()=>saved.logger('LATE'),status(410));
  assert.ok(f.events.some(x=>x.event==='CUSTOM_EVENT'&&x.transactionId==='tx'));

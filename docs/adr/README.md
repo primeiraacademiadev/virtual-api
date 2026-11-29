@@ -8,3 +8,5 @@
 - [0006-trusted-environment](0006-trusted-environment.md)
 - [0007-openapi-subset](0007-openapi-subset.md)
 - [0008-licensing](0008-licensing.md)
+
+- [0009 — Distribution and extensibility](0009-distribution.md)

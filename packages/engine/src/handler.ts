@@ -2,17 +2,8 @@ import {validateHeaderName,validateHeaderValue} from 'node:http';
 import {HttpError,fail,clone,jsonValue} from './state.ts';
 import type {Database,Row} from './state.ts';
 
-export interface HandlerContext {
- request:Row;
- database:ReturnType<Database['observed']>;
- operation:Row;
- client:{virtualClient:string|null;testUuid:string|null};
- virtualHost:string;transactionId:string;operationId:string;
- signal:AbortSignal;
- logger:(event:string,details?:Row)=>void;
-}
-export interface HandlerResponse {status:number;headers?:Record<string,string>;body?:unknown}
-export type Handler=(context:HandlerContext)=>HandlerResponse|Promise<HandlerResponse>;
+import type {Handler,HandlerContext,HandlerRequest,HandlerResponse,OperationDefinition} from '../../arena-sdk/index.ts';
+export type {Handler,HandlerContext,HandlerResponse} from '../../arena-sdk/index.ts';
 export function validateHandlerResponse(value:any,maxBytes=1_000_000):HandlerResponse {
  if(!value||typeof value!=='object'||Array.isArray(value)||!Number.isInteger(value.status)||value.status<200||value.status>599)fail(500,'Invalid handler response status');
  const headers:Record<string,string>=Object.create(null);
@@ -31,7 +22,7 @@ export function validateHandlerResponse(value:any,maxBytes=1_000_000):HandlerRes
  }
  return {status:value.status,headers,body:value.body===undefined?undefined:clone(value.body)};
 }
-export async function runHandler(options:{handler:Handler;request:Row;db:Database;operation:Row;meta:Row;signal:AbortSignal;guard:()=>void;timeoutMs:number;maxResponseBytes?:number;log:(event:string,details:Row)=>void}):Promise<HandlerResponse>{
+export async function runHandler(options:{handler:Handler;request:HandlerRequest;db:Database;operation:OperationDefinition;meta:Row;signal:AbortSignal;guard:()=>void;timeoutMs:number;maxResponseBytes?:number;log:(event:string,details:Row)=>void}):Promise<HandlerResponse>{
  const {handler,request,db,operation,meta,signal,guard,timeoutMs,log}=options;
  const local=new AbortController();let open=true,timedOut=false;const started=performance.now(),deadline=started+timeoutMs;
  const close=()=>{open=false;local.abort()};
