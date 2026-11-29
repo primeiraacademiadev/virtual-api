@@ -11,8 +11,8 @@ const run=(command,args,cwd=temp)=>execFileSync(command,args,{cwd,encoding:'utf8
 let server;
 try{
  const [packed]=JSON.parse(run(npm,['pack','--json','--pack-destination',temp,'--workspace','@virtual-api/client-sdk'],root));
- const files=packed.files.map(f=>f.path).sort();
- assert.deepEqual(files,['LICENSE','README.md','dist/index.d.ts','dist/index.js','package.json'].sort());
+ const files=packed.files.map(f=>f.path).sort((a,b)=>a.localeCompare(b,'en'));
+ assert.deepEqual(files,['LICENSE','README.md','dist/index.d.ts','dist/index.js','package.json'].sort((a,b)=>a.localeCompare(b,'en')));
  writeFileSync(join(temp,'package.json'),JSON.stringify({name:'external-consumer',private:true,type:'module'}));
  run(npm,['install','--ignore-scripts','--no-audit','--no-fund','--offline',join(temp,packed.filename)]);
  const manifest=JSON.parse(readFileSync(join(temp,'node_modules/@virtual-api/client-sdk/package.json'),'utf8'));

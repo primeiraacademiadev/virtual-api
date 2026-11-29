@@ -92,7 +92,7 @@ export async function loadArena(directory:string){
  operations.sort((a,b)=>a.names.length-b.names.length);
  const seed:Record<string,any[]>=Object.create(null);const dbPath=manifest.database??'database';
  let files:string[]=[];try{files=await readdir(await safe(dbPath))}catch(e:any){if(e.code!=='ENOENT'||manifest.database!==undefined)throw e}
- for(const f of files.sort())if(f.endsWith('.json')){const name=f.slice(0,-5);if(!/^[\w-]{1,100}$/.test(name))throw Error('Invalid collection name '+name);const rows=await read(dbPath+'/'+f);if(!Array.isArray(rows)||rows.some(r=>!object(r)))throw Error('Collection must contain JSON objects '+name);seed[name]=rows}
+ for(const f of files.sort((a,b)=>a.localeCompare(b,'en')))if(f.endsWith('.json')){const name=f.slice(0,-5);if(!/^[\w-]{1,100}$/.test(name))throw Error('Invalid collection name '+name);const rows=await read(dbPath+'/'+f);if(!Array.isArray(rows)||rows.some(r=>!object(r)))throw Error('Collection must contain JSON objects '+name);seed[name]=rows}
  return {manifest:manifest as ArenaManifest,doc,operations,seed};
 }
 export function validate(operation:any,request:any){
@@ -120,7 +120,7 @@ function candidates(s:any,depth=0):any[]{
 export function example(s:any):any{return candidates(s)[0]??null}
 export function defaultResponse(operation:any):HandlerResponse{
  const responses=operation.op.responses??{};
- const key=Object.keys(responses).filter(k=>/^2\d\d$/.test(k)).sort()[0]??(responses['2XX']?'2XX':undefined)??Object.keys(responses).filter(k=>/^[2-5]\d\d$/.test(k)).sort()[0]??(responses.default?'default':undefined);
+ const key=Object.keys(responses).filter(k=>/^2\d\d$/.test(k)).sort((a,b)=>a.localeCompare(b,'en'))[0]??(responses['2XX']?'2XX':undefined)??Object.keys(responses).filter(k=>/^[2-5]\d\d$/.test(k)).sort((a,b)=>a.localeCompare(b,'en'))[0]??(responses.default?'default':undefined);
  if(!key)fail(501,'No supported default response');
  const status=key==='2XX'||key==='default'?200:Number(key),response=responses[key],media=preferredJsonMedia(response?.content),content=media?response.content[media]:undefined;
  const headers:Record<string,string>={};
