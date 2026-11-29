@@ -49,3 +49,27 @@ test('runtime contract-only route returns 501 for unsynthesizable schema and doe
   assert.equal(await readFile(join(dir,'openapi.yaml'),'utf8'),before);
  });
 });
+
+test('structured JSON supports per-media schemas, charset, defaults and explorer',async()=>{
+ const vendor='application/vnd.api+json',problem='application/problem+json';
+ const content={ [vendor]:{schema:{type:'object',required:['data'],properties:{data:{type:'string'}}}},'application/json':{schema:{type:'object',required:['count'],properties:{count:{type:'integer'}}}}};
+ const response={description:'Vendor',content:{[vendor]:{schema:{type:'object',required:['ok'],properties:{ok:{type:'boolean'}}},example:{ok:true}}}};
+ await fixture(contract({'/vendor':{post:{operationId:'vendor',requestBody:{required:true,content},responses:{'200':response}}},'/problem':{get:{responses:{'400':{description:'Problem',content:{[problem]:{schema:{type:'object'},example:{title:'test'}}}}}}}}),async dir=>{
+  const runtime=await createRuntime(dir),ports=await runtime.start();
+  try{
+   const api='http://127.0.0.1:'+ports.apiPort,mgmt='http://127.0.0.1:'+ports.managementPort;
+   const call=(type:string,body:string)=>fetch(api+'/vendor',{method:'POST',headers:{'content-type':type},body});
+   const ok=await call(vendor+'; charset=utf-8','{"data":"test"}');assert.equal(ok.status,200);assert.equal(ok.headers.get('content-type'),vendor);assert.deepEqual(await ok.json(),{ok:true});
+   assert.equal((await call(vendor,'{"count":2}')).status,400);
+   assert.equal((await call('application/json','{"count":2}')).status,200);
+   assert.equal((await call('application/json','{"data":"x"}')).status,400);
+   assert.equal((await call('application/other+json','not-json')).status,415);
+   assert.equal((await call(vendor,'not-json')).status,400);
+   const p=await fetch(api+'/problem');assert.equal(p.status,400);assert.equal(p.headers.get('content-type'),problem);
+   const client='vendor-explorer';
+   await fetch(mgmt+'/virtual-hosts/default/clients',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({clientId:client})});
+   const e=await fetch(mgmt+'/virtual-hosts/default/explore',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({clientId:client,operationId:'vendor',body:{data:'x'},headers:{'Content-Type':vendor}})});
+   const result:any=await e.json();assert.equal(result.status,200);assert.equal(result.headers['content-type'],vendor);
+  }finally{await runtime.close()}
+ });
+});

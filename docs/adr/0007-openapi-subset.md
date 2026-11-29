@@ -7,3 +7,7 @@ Initial support targets OpenAPI 3.0.x with JSON request/response content, standa
 
 ## Consequences
 Unsupported contracts should fail explicitly rather than silently misrepresenting provider behavior. Runtime conformance and negative tests are tracked under issue #3. Deliberately invalid simulated responses remain available for consumer negative testing.
+
+## Structured JSON media types (issue #24)
+
+The supported JSON subset includes concrete `application/*+json` media types (for example `application/vnd.api+json` and `application/problem+json`), not wildcard declarations. Request matching ignores case and parameters such as charset, and validates the schema of the declared matching representation. Unsupported request representations return 415; malformed supported JSON returns 400. Default generation and the Explorer prefer `application/json` when declared, otherwise the first declared JSON representation. Handler and hook explicit response Content-Type headers remain authoritative; without one, the response status selects the declared representation. Response schemas are not enforced on handlers/hooks to preserve negative testing. Accept negotiation is not implemented. Management API remains JSON. Non-JSON transport is addressed separately.
