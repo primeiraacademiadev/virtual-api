@@ -19,3 +19,7 @@ GET /transactions and /transactions/stream share cursor (after), runId, limit an
 Tests cover capacity, redaction, rejection, correlation and interruption causes.
 
 For URL-encoded form requests, both request and response body values in completed transaction history are replaced with `[redacted]`. Live interception data and handler inputs remain visible in the trusted test environment; use synthetic credentials only.
+
+## Query and redirect visibility (issue #27)
+
+Query names are literal (including brackets), values are URL-decoded once. Repeated values are retained as arrays in handler/journal input; declared scalar query parameters reject repeated values with HTTP 400. Undeclared repeated values remain observable. The Explorer continues to submit scalar query parameters. Completed history masks known credential query keys (code, access_token, refresh_token, id_token, client_secret, password, token, signature, sig, x-amz-signature, x-amz-security-token) case-insensitively in the parsed query, raw request target and Location header query. Other parameters, HTTP challenges and ordinary redirects remain visible. Redaction is not a security boundary: opaque path segments, URL fragments, arbitrary payloads, custom headers and live interceptions are not generically anonymized. Use synthetic signed URLs and credentials exclusively. Wire responses and live handler inputs are unchanged.

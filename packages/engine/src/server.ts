@@ -36,7 +36,7 @@ async function consoleAssets(){
  }catch{/* Console is optional for contract-only runtime. */}
  return assets;
 }
-const queryObject=(url:URL)=>Object.fromEntries(url.searchParams);
+const queryObject=(url:URL)=>{const result:Record<string,string|string[]>=Object.create(null);for(const [key,value] of url.searchParams){const prior=result[key];result[key]=prior===undefined?value:Array.isArray(prior)?[...prior,value]:[prior,value]}return result};
 function filters(url:URL){let f:Row={};const raw=url.searchParams.get('filter');if(raw){try{f=JSON.parse(raw)}catch{fail(400,'Invalid filter')}if(!f||typeof f!=='object'||Array.isArray(f))fail(400,'Invalid filter')}for(const k of ['virtualHost','virtualClient','testUuid','operationId','level','component','event','transactionId','outcome','request.method','request.path']){const v=url.searchParams.get(k);if(v!==null)f[k]=v}const status=url.searchParams.get('status');if(status!==null){if(status==='null')f.status=null;else if(/^\d{3}$/.test(status)&&Number(status)>=200&&Number(status)<=599)f.status=Number(status);else fail(400,'Invalid status filter')}return f}
 const readNumber=(url:URL,key:string,fallback:number,max:number)=>{const n=Number(url.searchParams.get(key)??fallback);if(!Number.isSafeInteger(n)||n<0||n>max)fail(400,'Invalid '+key);return n};
 export async function createRuntime(directory:string){
