@@ -47,3 +47,5 @@ Set ARENA_DIR to select a different trusted Arena. Do not expose either listener
 Engine and console are proprietary. The SDK is MIT-licensed. Arenas are licensed individually; absent an explicit Arena license, no redistribution or other license is granted beyond applicable law. See component notices and the licensing ADR. Third-party dependencies retain their own licenses.
 
 Explicit client association is mandatory when a virtual-client header is supplied. Unknown clients return 409 and retained former associations return 410; neither falls back to default. See [Virtual Hosts](docs/virtual-hosts.md).
+
+See [Host-scoped JSON database](docs/database.md) for configuration, CRUD, filters, reset semantics and management API.
