@@ -35,7 +35,7 @@ export async function createRuntime(directory:string){
   try{
    if(active.size>=200)fail(503,'Concurrent request limit reached');
    const url=new URL(req.url??'/','http://localhost');const op=arena.operations.find(x=>x.method===req.method&&x.regex.test(url.pathname));
-   const supplied=req.headers['virtual-client'];if(supplied!==undefined&&(typeof supplied!=='string'||supplied.includes(',')))fail(400,'Invalid virtual-client header');const client=supplied;
+   const supplied=req.headers['virtual-client'];if(supplied!==undefined&&(typeof supplied!=='string'||supplied.includes(',')))fail(400,'Invalid virtual-client header');const client=typeof supplied==='string'?supplied:undefined;
    const host=hosts.resolve(client),db=host.db;const guard=()=>{hosts.assertCurrent(host,db);if(controller.signal.aborted)fail(410,'Request cancelled')};meta={...meta,virtualHost:host.id,operationId:op?.id??null};finishStats=stats.begin(meta);active.set(transactionId,{host:host.id,controller});
    log('REQUEST_STARTED',meta);if(!op)fail(404,'Endpoint not found');
    const parts=op.regex.exec(url.pathname)!;request={method:req.method,path:url.pathname,params:Object.fromEntries(op.names.map((k:string,i:number)=>[k,decodeURIComponent(parts[i+1])])),query:queryObject(url),headers:req.headers,body:await body(req)};
