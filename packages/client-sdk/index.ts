@@ -3,7 +3,7 @@ export type Filter=Record<string,Json>;
 export interface Host {id:string;name:string;expiresAt:number|null;clients:string[]}
 export interface Rule {phase:'BEFORE'|'AFTER';virtualHost?:string;operationId?:string;selectors?:Record<string,Filter>;priority?:number;remainingMatches?:number;action:{type:'ERROR'|'DELAY'|'DROP'|'INTERCEPT'|'RESPONSE';status?:number;body?:Json;headers?:Record<string,string>;delayMs?:number;timeoutMs?:number}}
 export type Resolution={type:'CONTINUE'|'DROP'}|{type:'RESPONSE';status:number;body?:Json;headers?:Record<string,string>};
-export interface Page {runId:string;first:number;last:number;cursor:number;gap:boolean;entries:Record<string,Json>[]}
+export interface Page {runId:string;first:number;last:number;cursor:number;gap:boolean;reset:boolean;missing:{from:number;to:number}|null;bytes:number;maxBytes:number;entries:Record<string,Json>[]}
 const enc=encodeURIComponent;
 export class VirtualApiClient {
  readonly base:string;
@@ -31,7 +31,7 @@ export class VirtualApiClient {
  removeHook(id:string){return this.request('/hooks/'+enc(id),'DELETE')}
  interceptions(filter:Filter={}){return this.request('/interceptions'+this.q(filter))}
  resolve(id:string,resolution:Resolution){return this.request('/interceptions/'+enc(id),'POST',resolution)}
- logs(filter:Filter={},after=0){return this.request<Page>('/logs'+this.q(filter,after))}
+ logs(filter:Filter={},after=0,runId?:string){return this.request<Page>('/logs'+this.q(filter,after)+(runId?'&runId='+enc(runId):''))}
  transactions(filter:Filter={},after=0){return this.request<Page>('/transactions'+this.q(filter,after))}
  statistics(filter:Filter={}){return this.request('/statistics'+this.q(filter))}
  async *events(resource:'logs'|'transactions'|'statistics'|'interceptions',filter:Filter={},after=0,signal?:AbortSignal):AsyncGenerator<Json>{const r=await fetch(this.base+'/'+resource+'/stream'+this.q(filter,after),{signal});if(!r.ok||!r.body)throw Error('SSE connection failed');const reader=r.body.getReader(),decoder=new TextDecoder();let buffer='';try{while(true){const x=await reader.read();if(x.done)break;buffer+=decoder.decode(x.value,{stream:true});let i;while((i=buffer.indexOf('\n\n'))>=0){const frame=buffer.slice(0,i);buffer=buffer.slice(i+2);for(const line of frame.split('\n'))if(line.startsWith('data: '))yield JSON.parse(line.slice(6))}}}finally{await reader.cancel().catch(()=>{});reader.releaseLock()}}
