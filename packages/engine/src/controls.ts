@@ -12,12 +12,12 @@ export class Controls {
     if(rule.selectors!==undefined&&(!rule.selectors||typeof rule.selectors!=='object'||Array.isArray(rule.selectors)||Object.entries(rule.selectors).some(([k,v])=>!['headers','path','params','query','body'].includes(k)||!v||typeof v!=='object'||Array.isArray(v))))fail(400,'Invalid selectors');if(rule.priority!==undefined&&!Number.isSafeInteger(rule.priority))fail(400,'Invalid priority');if(Buffer.byteLength(JSON.stringify(rule))>64000)fail(413,'Rule too large');const a=rule.action;if(a.type==='RESPONSE'&&(!Number.isInteger(a.status)||a.status<200||a.status>599))fail(400,'Invalid response status');if(a.type==='ERROR'&&(!Number.isInteger(a.status)||a.status<400||a.status>599))fail(400,'Invalid error status');
     if(a.type==='DELAY'&&(!Number.isInteger(a.delayMs)||a.delayMs<0||a.delayMs>60000))fail(400,'Invalid delay');
     if(a.type==='INTERCEPT'&&a.timeoutMs!==undefined&&(!Number.isInteger(a.timeoutMs)||a.timeoutMs<1||a.timeoutMs>60000))fail(400,'Invalid timeout');
-    const id=randomUUID();const item={...clone(rule),id};this.rules.set(id,item);this.log('HOOK_REGISTERED',{hookId:id,virtualHost:item.virtualHost});return item;
+    const id=randomUUID();const item:Row={...clone(rule),id};this.rules.set(id,item);this.log('HOOK_REGISTERED',{hookId:id,virtualHost:item.virtualHost});return item;
   }
   remove(id:string){if(!this.rules.delete(id))fail(404,'Hook not found');this.log('HOOK_REMOVED',{hookId:id})}
   clearHost(id:string){for(const [key,r] of this.rules)if(r.virtualHost===id)this.rules.delete(key);for(const p of this.pending.values())if(p.data.virtualHost===id)p.finish({type:'DROP'})}
   select(phase:string,ctx:Row){const candidates=[...this.rules.values()].filter(r=>r.phase===phase&&(!r.virtualHost||r.virtualHost===ctx.virtualHost)&&(!r.operationId||r.operationId===ctx.operationId)&&(!r.selectors||Object.entries(r.selectors).every(([part,filter])=>matches(ctx.request[part==='path'?'params':part],part==='headers'?Object.fromEntries(Object.entries(filter as Row).map(([k,v])=>[k.toLowerCase(),v])):filter as Row))));
-    const specificity=(r:Row)=>Number(!!r.virtualHost)+Number(!!r.operationId)+Object.values(r.selectors??{}).reduce((n:number,x:any)=>n+Object.keys(x).length,0);
+    const specificity=(r:Row)=>Number(!!r.virtualHost)+Number(!!r.operationId)+Object.values(r.selectors??{}).reduce<number>((n,x)=>n+Object.keys(x as object).length,0);
     candidates.sort((a,b)=>specificity(b)-specificity(a)||(b.priority??0)-(a.priority??0));
     const r=candidates[0];if(r){if(r.remainingMatches!==undefined&&--r.remainingMatches===0)this.rules.delete(r.id);this.log('HOOK_MATCHED',{...ctx.meta,hookId:r.id});return r}return null
   }
