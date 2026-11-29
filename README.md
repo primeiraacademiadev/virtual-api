@@ -36,6 +36,7 @@ Set ARENA_DIR to select a different trusted Arena. Do not expose either listener
 
 ## Documentation
 
+- [Release procedure](docs/release.md)
 - [Configuration reference](docs/configuration.md)
 
 - [SDK and standalone acceptance](docs/sdk.md)
