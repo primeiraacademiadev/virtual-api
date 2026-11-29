@@ -1,3 +1,4 @@
+const preferredJsonEntry=content=>content?.['application/json']??Object.values(content??{})[0];
 import React,{useEffect,useState,useRef} from 'react';
 import {createRoot} from 'react-dom/client';
 import './style.css';
@@ -55,7 +56,7 @@ function App(){
 function ApiExplorer({host,clientId,endpoints,blocked}){
  const [operationId,setOperationId]=useState(''),[params,setParams]=useState('{}'),[query,setQuery]=useState('{}'),[headers,setHeaders]=useState('{}'),[bodyText,setBodyText]=useState(''),[result,setResult]=useState(null),[error,setError]=useState(''),[busy,setBusy]=useState(false);
  const op=endpoints.find(e=>e.id===operationId);
- function select(id){setOperationId(id);setResult(null);setError('');const e=endpoints.find(x=>x.id===id);const defs=e?.definition?.parameters||[];const defaults=where=>Object.fromEntries(defs.filter(p=>p.in===where&&p.required).map(p=>[p.name,p.example??initial(p.schema)]));setParams(JSON.stringify(defaults('path'),null,2));setQuery(JSON.stringify(defaults('query'),null,2));setHeaders(JSON.stringify(defaults('header'),null,2));const media=e?.definition?.requestBody?.content?.['application/json'];setBodyText(media?JSON.stringify(media.example??initial(media.schema),null,2):'')}
+ function select(id){setOperationId(id);setResult(null);setError('');const e=endpoints.find(x=>x.id===id);const defs=e?.definition?.parameters||[];const defaults=where=>Object.fromEntries(defs.filter(p=>p.in===where&&p.required).map(p=>[p.name,p.example??initial(p.schema)]));setParams(JSON.stringify(defaults('path'),null,2));setQuery(JSON.stringify(defaults('query'),null,2));setHeaders(JSON.stringify(defaults('header'),null,2));const media=preferredJsonEntry(e?.definition?.requestBody?.content);setBodyText(media?JSON.stringify(media.example??initial(media.schema),null,2):'')}
  async function execute(){setBusy(true);setError('');setResult(null);try{const h=parse(headers);if(Object.keys(h).some(k=>k.toLowerCase()==='virtual-client'))throw Error('virtual-client is managed by the console');const data={clientId,operationId,params:parse(params),query:parse(query),headers:h,...(bodyText.trim()?{body:parse(bodyText)}:{})};setResult(await api('/virtual-hosts/'+encodeURIComponent(host)+'/explore','POST',data))}catch(e){setError(e.message)}finally{setBusy(false)}}
  return <section><h3>API Explorer</h3><label>Operation <select value={operationId} disabled={busy||blocked} onChange={e=>select(e.target.value)}><option value="">Select operation</option>{endpoints.map(e=><option key={e.id} value={e.id}>{e.method} {e.path}</option>)}</select></label>{op&&<><p>{op.definition?.summary||op.id}</p><label>Path parameters<JsonEditor value={params} onChange={setParams}/></label><label>Query parameters<JsonEditor value={query} onChange={setQuery}/></label><label>Headers (JSON strings)<JsonEditor value={headers} onChange={setHeaders}/></label><label>Body (JSON, blank for none)<JsonEditor value={bodyText} onChange={setBodyText}/></label><button disabled={blocked||busy} onClick={execute}>{busy?'Waiting for response…':'Execute request'}</button></>}{error&&<aside role="alert">{error}</aside>}{result&&<article><h3>{result.status===null?'Transport error: '+result.transportError:'HTTP '+result.status}</h3>{result.truncated&&<p>Response preview truncated</p>}<h4>Headers</h4><pre>{JSON.stringify(result.headers??{},null,2)}</pre><h4>Body</h4><pre>{result.bodyText}</pre></article>}<h3>Available endpoints</h3>{endpoints.map(e=><details key={e.id}><summary>{e.method} {e.path}</summary><pre>{JSON.stringify(e.definition,null,2)}</pre></details>)}</section>
 }
@@ -103,8 +104,8 @@ function ResponseEditor({item,endpoints,onResolve,active}){
  const initialStatus=item.response?.status??Number(Object.keys(defs).find(x=>/^2\\d\\d$/.test(x))||200);
  const editorRef=useRef(null);
  const [status,setStatus]=useState(initialStatus),[now,setNow]=useState(Date.now()),[busy,setBusy]=useState(false),[error,setError]=useState('');
- const schema=definition(status)?.content?.['application/json']?.schema;
- const seed=definition(initialStatus)?.content?.['application/json'];
+ const schema=preferredJsonEntry(definition(status)?.content)?.schema;
+ const seed=preferredJsonEntry(definition(initialStatus)?.content);
  const [data,setData]=useState(item.response?.body===undefined?(seed?.example??initial(seed?.schema)):item.response.body);
  const [raw,setRaw]=useState(!schema),[json,setJson]=useState(JSON.stringify(data,null,2)),[hasBody,setHasBody]=useState(item.response?item.response.body!==undefined:!!seed);
  const [headers,setHeaders]=useState(JSON.stringify(item.response?.headers??{},null,2));
@@ -117,7 +118,7 @@ function ResponseEditor({item,endpoints,onResolve,active}){
  }catch(e){setError(e.message)}finally{setBusy(false)}};
  return <article ref={editorRef}><h3>Resolve {item.id}</h3><p>{item.phase} · {item.operationId} · {remaining}s remaining {!active?'· No longer pending':''}</p>
  <details><summary>Original request / response</summary><pre>{JSON.stringify({request:item.request,response:item.response},null,2)}</pre></details>
- <label>Status <input type="number" min="200" max="599" value={status} onChange={e=>{const n=Number(e.target.value);setStatus(n);const media=definition(n)?.content?.['application/json'];const v=media?.example??initial(media?.schema);setData(v);setJson(JSON.stringify(v,null,2));setHasBody(!!media);setRaw(!media?.schema)}}/></label>
+ <label>Status <input type="number" min="200" max="599" value={status} onChange={e=>{const n=Number(e.target.value);setStatus(n);const media=preferredJsonEntry(definition(n)?.content);const v=media?.example??initial(media?.schema);setData(v);setJson(JSON.stringify(v,null,2));setHasBody(!!media);setRaw(!media?.schema)}}/></label>
  <label>Headers (JSON object)<JsonEditor value={headers} onChange={setHeaders}/></label>
  <label><input type="checkbox" checked={hasBody&&bodyAllowed} disabled={!bodyAllowed} onChange={e=>setHasBody(e.target.checked)}/> Include body</label>
  {hasBody&&bodyAllowed&&<><label><input type="checkbox" checked={raw} onChange={e=>{if(e.target.checked){setJson(JSON.stringify(data,null,2));setRaw(true)}else{try{setData(parse(json));setRaw(false);setError('')}catch{setError('Invalid JSON')}}}}/> Raw JSON / negative test</label>

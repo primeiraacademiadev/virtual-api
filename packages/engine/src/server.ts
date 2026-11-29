@@ -4,7 +4,7 @@ import {randomUUID} from 'node:crypto';
 import {readFile} from 'node:fs/promises';
 import {resolve} from 'node:path';
 import {pathToFileURL} from 'node:url';
-import {loadArena,validate,defaultResponse} from './arena.ts';
+import {loadArena,validate,defaultResponse,mediaType,preferredJsonMedia,responseHeaders} from './arena.ts';
 import {Journal,Hosts,HttpError,fail,matches} from './state.ts';
 import type {Row} from './state.ts';
 import {boundedTransaction} from './transaction.ts';
@@ -14,7 +14,7 @@ import type {HandlerRequest} from '../../arena-sdk/index.ts';
 import {Controls,Statistics} from './controls.ts';
 
 const envNumber=(key:string,fallback:number)=>{const n=Number(process.env[key]??fallback);if(!Number.isSafeInteger(n)||n<1)throw Error('Invalid '+key);return n};
-async function body(req:IncomingMessage,maxBytes:number){let size=0;const chunks:Buffer[]=[];for await(const c of req){const b=Buffer.from(c);size+=b.length;if(size>maxBytes)fail(413,'Request too large');chunks.push(b)}if(!size)return undefined;try{return JSON.parse(Buffer.concat(chunks).toString())}catch{fail(400,'Invalid JSON')}}
+async function body(req:IncomingMessage,maxBytes:number,allowed?:Record<string,unknown>){let size=0;const chunks:Buffer[]=[];for await(const c of req){const b=Buffer.from(c);size+=b.length;if(size>maxBytes)fail(413,'Request too large');chunks.push(b)}if(!size)return undefined;if(allowed&&!Object.hasOwn(allowed,mediaType(req.headers['content-type'])))fail(415,'Unsupported request media type');try{return JSON.parse(Buffer.concat(chunks).toString())}catch{fail(400,'Invalid JSON')}}
 function send(res:ServerResponse,status:number,data?:any,headers:Row={}){if(!Number.isInteger(status)||status<200||status>599)fail(500,'Invalid response status');const payload=data===undefined?undefined:JSON.stringify(data);for(const [k,v] of Object.entries(headers)){if(!['content-length','transfer-encoding','connection'].includes(k.toLowerCase()))res.setHeader(k,String(v))}if(payload!==undefined&&!res.hasHeader('content-type'))res.setHeader('content-type','application/json');res.statusCode=status;res.end(payload)}
 const errorResponse=(error:unknown)=>({status:error instanceof HttpError?error.status:500,body:{error:error instanceof HttpError?error.message:'Internal simulation error'}});
 const queryObject=(url:URL)=>Object.fromEntries(url.searchParams);
@@ -51,7 +51,7 @@ export async function createRuntime(directory:string){
    const supplied=req.headers['virtual-client'];if(supplied!==undefined&&(typeof supplied!=='string'||supplied.includes(',')))fail(400,'Invalid virtual-client header');const client=typeof supplied==='string'?supplied:undefined;
    const host=hosts.resolve(client),expected=req.headers['x-virtual-api-explorer-ticket'];if(typeof expected==='string'){const bound=explorerAdmissions.get(expected);explorerAdmissions.delete(expected);if(!bound||bound!==host.id)fail(409,'Explorer context changed');delete req.headers['x-virtual-api-explorer-ticket'];delete request.headers['x-virtual-api-explorer-ticket']}const db=host.db;const guard=()=>{hosts.assertCurrent(host,db);if(controller.signal.aborted)fail(410,'Request cancelled')};meta={...meta,virtualHost:host.id,operationId:op?.id??null};finishStats=stats.begin(meta);active.set(transactionId,{host:host.id,controller});
    log('REQUEST_ADMITTED',meta);if(!op)fail(404,'Endpoint not found');
-   const parts=op.regex.exec(url.pathname)!;request={...request,method:req.method,path:url.pathname,params:Object.fromEntries(op.names.map((k:string,i:number)=>[k,decodeURIComponent(parts[i+1])])),query:queryObject(url),headers:req.headers};request.body=await body(req,requestBodyBytes);
+   const parts=op.regex.exec(url.pathname)!;request={...request,method:req.method,path:url.pathname,params:Object.fromEntries(op.names.map((k:string,i:number)=>[k,decodeURIComponent(parts[i+1])])),query:queryObject(url),headers:req.headers};request.body=await body(req,requestBodyBytes,op.op.requestBody?op.bodyChecks:undefined);
    if(controller.signal.aborted){drop();return}guard();validate(op,request);const ctx={...meta,meta,request,applied,hookDecisions};stage='before';
    const before=await controls.apply('BEFORE',ctx,undefined,controller.signal);
    if(before.type==='DROP'||controller.signal.aborted){drop();return}guard();
@@ -64,7 +64,7 @@ export async function createRuntime(directory:string){
     if(controller.signal.aborted){drop();return}
     stage='after';const after=await controls.apply('AFTER',ctx,response,controller.signal);if(after.type==='DROP'||controller.signal.aborted){drop();return}if(after.type==='RESPONSE'){response=after;if(after.reason==='INTERCEPTION_TIMEOUT')outcome='INTERCEPTION_TIMEOUT';}
    }
-   guard();stage='send';status=response.status;send(res,response.status,response.body,response.headers);if(outcome!=='INTERCEPTION_TIMEOUT')outcome='HTTP';
+   guard();stage='send';status=response.status;send(res,response.status,response.body,responseHeaders(op,response.status,response.body,response.headers));if(outcome!=='INTERCEPTION_TIMEOUT')outcome='HTTP';
   }catch(e){if(controller.signal.aborted||res.destroyed){outcome=cancelled();res.destroy();status=null}else{outcome=stage==='handler'?(e instanceof HttpError&&e.status===504&&e.message==='Handler timeout'?'HANDLER_TIMEOUT':'HANDLER_ERROR'):stage==='admission'?'REJECTED':'ENGINE_ERROR';response=errorResponse(e);status=response.status;try{if(!res.headersSent){for(const name of res.getHeaderNames())res.removeHeader(name);send(res,status,response.body)}else{res.destroy();status=null}}catch{res.destroy();status=null}log('REQUEST_ERROR',{...meta,level:status!==null&&status>=500?'ERROR':'WARN',message:stage==='handler'?'Handler failed':e instanceof HttpError?e.message:'Simulation error'})}}
   finally{active.delete(transactionId);res.off('close',abort);const durationMs=performance.now()-start;(finishStats??stats.begin(meta))(status,durationMs,outcome);transactions.add(boundedTransaction({...meta,request,response:status===null?null:{status,body:request.method==='HEAD'||[204,205,304].includes(status)?undefined:response?.body,headers:res.getHeaders()},status,durationMs,outcome,hooks:applied,hookDecisions},transactionEntryBytes));log('REQUEST_FINISHED',{...meta,status,durationMs,outcome})}
  });
@@ -87,7 +87,7 @@ export async function createRuntime(directory:string){
     if(!target.startsWith('/')||target.startsWith('//')||!op.regex.test(target))fail(400,'Invalid operation path');
     const qs=new URLSearchParams();for(const [key,value] of Object.entries(query)){if(!['string','number','boolean'].includes(typeof value))fail(400,'Expected scalar query parameter');qs.set(key,String(value))}
     const forwarded:Record<string,string>={};for(const [key,value] of Object.entries(headers)){const name=key.toLowerCase();if(typeof value!=='string'||['host','virtual-client','connection','content-length','transfer-encoding','upgrade','expect','trailer','te','x-virtual-api-explorer-ticket'].includes(name)||Object.hasOwn(forwarded,name))fail(400,'Invalid explorer header');try{validateHeaderName(key);validateHeaderValue(key,value)}catch{fail(400,'Invalid explorer header')}forwarded[name]=value}
-    forwarded['virtual-client']=input.clientId;const payload=input.body===undefined?undefined:JSON.stringify(input.body);if(payload!==undefined){forwarded['content-type']??='application/json';forwarded['content-length']=String(Buffer.byteLength(payload))}
+    forwarded['virtual-client']=input.clientId;const payload=input.body===undefined?undefined:JSON.stringify(input.body);if(payload!==undefined){forwarded['content-type']??=preferredJsonMedia(op.op.requestBody?.content)??'application/json';forwarded['content-length']=String(Buffer.byteLength(payload))}
     const address=api.address();if(!address||typeof address==='string')fail(503,'Simulation listener unavailable');
     const ticket=randomUUID();explorerAdmissions.set(ticket,h.id);forwarded['x-virtual-api-explorer-ticket']=ticket;
     const result=await new Promise<Row>((ok)=>{

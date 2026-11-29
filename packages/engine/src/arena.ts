@@ -7,7 +7,7 @@ import formatsModule from 'ajv-formats';
 import type {FormatsPlugin} from 'ajv-formats';
 import {parse} from 'yaml';
 import {fail,clone} from './state.ts';
-import type {ArenaManifest,Handler} from '../../arena-sdk/index.ts';
+import type {ArenaManifest,Handler,HandlerResponse} from '../../arena-sdk/index.ts';
 const addFormats=formatsModule as unknown as FormatsPlugin;
 const methods=['get','post','put','patch','delete','head','options','trace'];
 const object=(x:any)=>x!==null&&typeof x==='object'&&!Array.isArray(x);
@@ -34,7 +34,10 @@ function rejectExternalRefs(value:any){if(!value||typeof value!=='object')return
 function pathParts(path:string){if(!path.startsWith('/')||path.includes('?')||path.includes('#')||path!=='/'&&path.endsWith('/'))throw Error('Unsupported path '+path);return path==='/'?[]:path.slice(1).split('/')}
 const variable=(segment:string)=>/^\{[^{}\/]+\}$/.test(segment);
 function overlap(a:string[],b:string[]){return a.length===b.length&&a.every((x,i)=>variable(x)||variable(b[i])||x===b[i])}
-function inspectMedia(content:any,label:string){if(!content)return;if(!object(content)||Object.keys(content).some(k=>k!=='application/json'))throw Error('Unsupported media type in '+label);if(!Object.keys(content).length)throw Error('Empty content in '+label)}
+export const mediaType=(value:unknown)=>String(value??'').split(';')[0].trim().toLowerCase();
+export const isJsonMedia=(value:string)=>value==='application/json'||/^application\/[a-z0-9!#function inspectMedia(content:any,label:string)^_.+-]+\+json$/.test(value);
+export function preferredJsonMedia(content:any):string|undefined{const keys=Object.keys(content??{});return keys.includes('application/json')?'application/json':keys[0]}
+function inspectMedia(content:any,label:string){if(!content)return;if(!object(content)||Object.keys(content).some(k=>!isJsonMedia(k)||k.includes('*')))throw Error('Unsupported media type in '+label);if(!Object.keys(content).length)throw Error('Empty content in '+label)}
 export async function loadArena(directory:string){
  const root=await realpath(resolve(directory));
  const safe=async(p:string)=>{if(typeof p!=='string'||isAbsolute(p))throw Error('Path outside arena');const x=resolve(root,p);const inside=(v:string)=>{const r=relative(root,v);return r!=='..'&&!r.startsWith('../')&&!r.startsWith('..\\')&&!isAbsolute(r)};if(!inside(x))throw Error('Path outside arena');const actual=await realpath(x);if(!inside(actual))throw Error('Path outside arena');return actual};
@@ -72,14 +75,14 @@ export async function loadArena(directory:string){
    if(op.requestBody)inspectMedia(op.requestBody.content,'request '+id);
    for(const [key,r] of Object.entries<any>(op.responses??{})){if(key==='default'||/^[1-5](\d\d|XX)$/.test(key))inspectMedia(r.content,'response '+id+' '+key)}
    const validators=parameters.map(p=>({p,check:paramsAjv.compile(schema(p.schema))}));
-   const bodySchema=op.requestBody?.content?.['application/json']?.schema;
-   const bodyCheck=bodySchema?strict.compile(schema(bodySchema)):null;
-   const responseChecks=Object.fromEntries(Object.entries<any>(op.responses??{}).filter(([k])=>!k.startsWith('x-')).map(([k,r])=>[k,r.content?.['application/json']?.schema?strict.compile(schema(r.content['application/json'].schema)):null]));
+   const compileMedia=(content:any)=>Object.fromEntries(Object.entries<any>(content??{}).map(([media,entry])=>[media,entry.schema?strict.compile(schema(entry.schema)):null]));
+   const bodyChecks=compileMedia(op.requestBody?.content);
+   const responseChecks=Object.fromEntries(Object.entries<any>(op.responses??{}).filter(([k])=>!k.startsWith('x-')).map(([k,r])=>[k,compileMedia(r.content)]));
    let handler:Handler|undefined;const routeKey=method.toUpperCase()+' '+path;const direct=manifest.bindings?.[id],route=manifest.bindings?.[routeKey];if(id!==routeKey&&direct&&route)throw Error('Duplicate handler binding '+id);const file=direct??route;
    if(file){if(!/\.(mjs|js)$/.test(file))throw Error('Unsupported handler file '+file);handler=(await import(pathToFileURL(await safe(file)).href)).default;if(typeof handler!=='function')throw Error('Invalid handler '+id)}
    const regex=new RegExp('^/'+pattern+(segments.length?'/?':'')+'$');
    for(const other of operations)if(other.method===method.toUpperCase()&&overlap(other.segments,segments)&&other.names.length===names.length)throw Error('Ambiguous routes '+other.path+' and '+path);
-   operations.push({id,method:method.toUpperCase(),path,segments,op,names,regex,validators,bodyCheck,responseChecks,handler});
+   operations.push({id,method:method.toUpperCase(),path,segments,op,names,regex,validators,bodyChecks,responseChecks,handler});
   }
  }
  for(const id of Object.keys(manifest.bindings??{}))if(!operations.some(x=>x.id===id||x.method+' '+x.path===id))throw Error('Unknown handler binding '+id);
@@ -93,8 +96,7 @@ export async function loadArena(directory:string){
 export function validate(operation:any,request:any){
  for(const {p,check} of operation.validators){const source=request[p.in==='header'?'headers':p.in==='path'?'params':p.in];const key=p.in==='header'?p.name.toLowerCase():p.name;const v=source?.[key];if(v===undefined){if(p.required)fail(400,'Missing '+p.name);continue}if(typeof v!=='string'||!check(v))fail(400,'Invalid '+p.name)}
  if(operation.op.requestBody?.required&&request.body===undefined)fail(400,'Missing body');
- if(request.body!==undefined&&operation.op.requestBody){const media=String(request.headers?.['content-type']??'').split(';')[0].trim().toLowerCase();if(media!=='application/json')fail(415,'Expected application/json')}
- if(operation.bodyCheck&&request.body!==undefined&&!operation.bodyCheck(request.body))fail(400,'Invalid request body');
+ if(request.body!==undefined&&operation.op.requestBody){const media=mediaType(request.headers?.['content-type']);if(!Object.hasOwn(operation.bodyChecks,media))fail(415,'Unsupported request media type');const check=operation.bodyChecks[media];if(check&&!check(request.body))fail(400,'Invalid request body')}
 }
 const formatExamples:Record<string,string>={'date':'2000-01-01','date-time':'2000-01-01T00:00:00Z','email':'test@example.invalid','uri':'https://example.invalid','uuid':'00000000-0000-4000-8000-000000000001','ipv4':'192.0.2.1','ipv6':'2001:db8::1','hostname':'example.invalid','byte':'AA=='};
 function candidates(s:any,depth=0):any[]{
@@ -114,14 +116,17 @@ function candidates(s:any,depth=0):any[]{
  return out.filter(x=>x!==undefined).slice(0,64);
 }
 export function example(s:any):any{return candidates(s)[0]??null}
-export function defaultResponse(operation:any){
+export function defaultResponse(operation:any):HandlerResponse{
  const responses=operation.op.responses??{};
  const key=Object.keys(responses).filter(k=>/^2\d\d$/.test(k)).sort()[0]??(responses['2XX']?'2XX':undefined)??Object.keys(responses).filter(k=>/^[2-5]\d\d$/.test(k)).sort()[0]??(responses.default?'default':undefined);
  if(!key)fail(501,'No supported default response');
- const status=key==='2XX'||key==='default'?200:Number(key),response=responses[key],content=response?.content?.['application/json'];
+ const status=key==='2XX'||key==='default'?200:Number(key),response=responses[key],media=preferredJsonMedia(response?.content),content=media?response.content[media]:undefined;
  if(!content||status===204||status===304||operation.method==='HEAD')return {status};
- const check=operation.responseChecks?.[key];
+ const check=operation.responseChecks?.[key]?.[media!];
  const explicit=own(content,'example')?[content.example]:Object.values<any>(content.examples??{}).filter(v=>own(v,'value')).map(v=>v.value);
- for(const value of [...explicit,...candidates(content.schema)]){if(!check||check(value)){const encoded=JSON.stringify(value);if(encoded!==undefined&&Buffer.byteLength(encoded)<=1_000_000)return {status,body:clone(value)}}}
+ for(const value of [...explicit,...candidates(content.schema)]){if(!check||check(value)){const encoded=JSON.stringify(value);if(encoded!==undefined&&Buffer.byteLength(encoded)<=1_000_000)return {status,body:clone(value),...(media==='application/json'?{}:{headers:{'content-type':media}})}}}
  fail(501,'Cannot generate a valid default response for '+operation.id);
 }
+
+// Explicit handler/hook headers win. Response schemas remain advisory for intentional negative testing.
+export function responseHeaders(operation:any,status:number,body:unknown,headers:Record<string,string>={}){if(body===undefined||Object.keys(headers).some(k=>k.toLowerCase()==='content-type'))return headers;const defs=operation.op.responses??{};const def=defs[String(status)]??defs[String(status)[0]+'XX']??defs.default;const media=preferredJsonMedia(def?.content);return media?{...headers,'content-type':media}:headers}
