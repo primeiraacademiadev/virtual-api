@@ -23,7 +23,7 @@ export async function createRuntime(directory:string){
  const logs=new Journal(envNumber('LOG_BYTES',2_000_000),runId,'logId'),transactions=new Journal(envNumber('TRANSACTION_BYTES',5_000_000),runId);
  const log=(event:string,details:Row={})=>logs.add({level:'INFO',component:event.split('_')[0].toLowerCase(),event,...details});
  const controls=new Controls(log),stats=new Statistics(),active=new Map<string,{host:string,controller:AbortController}>();
- const hosts=new Hosts(arena.seed,log,envNumber('HOST_TTL_SECONDS',3600),id=>{controls.clearHost(id);for(const x of active.values())if(x.host===id)x.controller.abort()});
+ const hosts=new Hosts(arena.seed,log,envNumber('HOST_TTL_SECONDS',3600),id=>{controls.clearHost(id);for(const x of active.values())if(x.host===id)x.controller.abort()},envNumber('CLIENT_TOMBSTONE_TTL_SECONDS',3600),envNumber('CLIENT_TOMBSTONE_CAPACITY',10000));
  const sweep=setInterval(()=>hosts.sweep(),250);sweep.unref();
  for(const rule of arena.manifest.hooks??[])controls.add(rule);
  log('ENGINE_STARTED',{arena:arena.manifest.name??'arena',endpoints:arena.operations.length});
@@ -35,25 +35,25 @@ export async function createRuntime(directory:string){
   try{
    if(active.size>=200)fail(503,'Concurrent request limit reached');
    const url=new URL(req.url??'/','http://localhost');const op=arena.operations.find(x=>x.method===req.method&&x.regex.test(url.pathname));
-   const client=typeof meta.virtualClient==='string'?meta.virtualClient:undefined;
-   const host=hosts.resolve(client);meta={...meta,virtualHost:host.id,operationId:op?.id??null};finishStats=stats.begin(meta);active.set(transactionId,{host:host.id,controller});
+   const supplied=req.headers['virtual-client'];if(supplied!==undefined&&(typeof supplied!=='string'||supplied.includes(',')))fail(400,'Invalid virtual-client header');const client=supplied;
+   const host=hosts.resolve(client),db=host.db;const guard=()=>{hosts.assertCurrent(host,db);if(controller.signal.aborted)fail(410,'Request cancelled')};meta={...meta,virtualHost:host.id,operationId:op?.id??null};finishStats=stats.begin(meta);active.set(transactionId,{host:host.id,controller});
    log('REQUEST_STARTED',meta);if(!op)fail(404,'Endpoint not found');
    const parts=op.regex.exec(url.pathname)!;request={method:req.method,path:url.pathname,params:Object.fromEntries(op.names.map((k:string,i:number)=>[k,decodeURIComponent(parts[i+1])])),query:queryObject(url),headers:req.headers,body:await body(req)};
-   if(controller.signal.aborted){res.destroy();return}validate(op,request);const ctx={...meta,meta,request,applied};
+   if(controller.signal.aborted){res.destroy();return}guard();validate(op,request);const ctx={...meta,meta,request,applied};
    const before=await controls.apply('BEFORE',ctx,undefined,controller.signal);
-   if(before.type==='DROP'||controller.signal.aborted){res.destroy();return}
+   if(before.type==='DROP'||controller.signal.aborted){res.destroy();return}guard();
    if(before.type==='RESPONSE')response=before;
    else {
     if(op.handler){
      log('FUNCTION_STARTED',meta);
      let timer:ReturnType<typeof setTimeout>|undefined;let cancel:()=>void=()=>{};
-     try{response=await Promise.race([Promise.resolve().then(()=>op.handler({request,database:host.db.observed((event,details)=>log(event,{...details,...meta,source:'handler'})),operation:op.op,client:{virtualClient:meta.virtualClient,testUuid:meta.testUuid},signal:controller.signal,logger:(event:string,details:Row={})=>log(event,{...details,...meta})})),new Promise((_,reject)=>{timer=setTimeout(()=>reject(new HttpError(504,'Handler timeout')),10000);cancel=()=>reject(new HttpError(410,'Request cancelled'));controller.signal.addEventListener('abort',cancel,{once:true})})]) as Row}finally{clearTimeout(timer);controller.signal.removeEventListener('abort',cancel);log('FUNCTION_FINISHED',meta)}
+     try{response=await Promise.race([Promise.resolve().then(()=>op.handler({request,database:db.observed((event,details)=>log(event,{...details,...meta,source:'handler'}),guard),operation:op.op,client:{virtualClient:meta.virtualClient,testUuid:meta.testUuid},signal:controller.signal,logger:(event:string,details:Row={})=>log(event,{...details,...meta})})),new Promise((_,reject)=>{timer=setTimeout(()=>reject(new HttpError(504,'Handler timeout')),10000);cancel=()=>reject(new HttpError(410,'Request cancelled'));controller.signal.addEventListener('abort',cancel,{once:true})})]) as Row}finally{clearTimeout(timer);controller.signal.removeEventListener('abort',cancel);log('FUNCTION_FINISHED',meta)}
     }else response=defaultResponse(op);
     if(!response||typeof response!=='object')fail(500,'Handler must return response');
     if(controller.signal.aborted){res.destroy();return}
     const after=await controls.apply('AFTER',ctx,response,controller.signal);if(after.type==='DROP'||controller.signal.aborted){res.destroy();return}if(after.type==='RESPONSE')response=after;
    }
-   status=response.status;send(res,response.status,response.body,response.headers);
+   guard();status=response.status;send(res,response.status,response.body,response.headers);
   }catch(e){if(controller.signal.aborted||res.destroyed){res.destroy();status=null}else{response=errorResponse(e);status=response.status;try{send(res,status,response.body)}catch{res.destroy();status=null}log('REQUEST_ERROR',{...meta,level:status!==null&&status>=500?'ERROR':'WARN',message:e instanceof Error?e.message:String(e)})}}
   finally{active.delete(transactionId);res.off('close',abort);const durationMs=performance.now()-start;finishStats?.(status,durationMs);transactions.add({...meta,request:safeRequest(request),response:status===null?null:{...response,headers:safeHeaders(response?.headers??{})},status,durationMs,outcome:status===null?'DROP':'HTTP',hooks:applied});log('REQUEST_FINISHED',{...meta,status,durationMs})}
  });
@@ -61,7 +61,7 @@ export async function createRuntime(directory:string){
  function stream(req:IncomingMessage,res:ServerResponse,snapshot:()=>any){if(streams.size>=100)fail(503,'SSE capacity exceeded');res.writeHead(200,{'content-type':'text/event-stream','cache-control':'no-cache','connection':'keep-alive'});streams.add(res);let timer:ReturnType<typeof setInterval>;const stop=()=>{clearInterval(timer);streams.delete(res)};const tick=()=>{try{if(!res.write((()=>{const data=snapshot();return (data.runId&&Number.isSafeInteger(data.cursor)?'id: '+data.runId+':'+data.cursor+'\n':'')+'data: '+JSON.stringify(data)+'\n\n'})())){stop();res.end()}}catch{stop();res.end()}};timer=setInterval(tick,500);res.on('close',stop);tick()}
  const management=createServer(async(req,res)=>{
   try{
-   const url=new URL(req.url??'/','http://localhost');const p=url.pathname.split('/').filter(Boolean).map(decodeURIComponent);const method=req.method;
+   hosts.sweep();const url=new URL(req.url??'/','http://localhost');const p=url.pathname.split('/').filter(Boolean).map(decodeURIComponent);const method=req.method;
    if(method==='GET'&&p[0]==='health')return send(res,200,{runId,status:'ok'});
    if(method==='GET'&&p[0]==='project')return send(res,200,{manifest:arena.manifest,runId});
    if(method==='GET'&&p[0]==='endpoints')return send(res,200,endpoints());
@@ -71,7 +71,7 @@ export async function createRuntime(directory:string){
     const snapshot=()=>{if(p[0]==='statistics')return stats.snapshot(filter);if(p[0]==='interceptions')return [...controls.pending.values()].map(x=>x.data).filter(x=>matches(x,filter));const result=journal.read(cursor,filter,limit,previousRunId);cursor=result.cursor;previousRunId=result.runId;return result};
     if(p[1]==='stream')return stream(req,res,snapshot);if(p[1]==='info'&&p[0]==='logs')return send(res,200,logs.read(0,{},1));return send(res,200,snapshot());
    }
-   if(p[0]==='interceptions'&&p[1]&&method==='POST'){controls.resolve(p[1],await body(req)??{});return send(res,204)}
+   if(p[0]==='interceptions'&&p[1]&&method==='POST'){const resolution=await body(req)??{};hosts.sweep();controls.resolve(p[1],resolution);return send(res,204)}
    if(p[0]==='hooks'){
     if(method==='GET')return send(res,200,[...controls.rules.values()].filter(r=>matches(r,filters(url))));
     if(method==='POST'){const rule=await body(req)??{};if(rule.virtualHost)hosts.get(rule.virtualHost);if(rule.operationId&&!arena.operations.some(o=>o.id===rule.operationId))fail(400,'Unknown operation');return send(res,201,controls.add(rule))}
