@@ -9,6 +9,7 @@ jobs:
         with:
           node-version: '24'
       - run: npm install --ignore-scripts
+      - run: npm run typecheck
       - run: npm test
       - run: npm run build
       - run: docker build -t virtual-api:ci .
