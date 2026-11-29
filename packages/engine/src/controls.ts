@@ -98,8 +98,44 @@ export class Controls {
    p.finish(clone(action));
   }
 }
+type Counters={requests:number;pending:number;completed:number;totalMs:number;minMs:number|null;maxMs:number|null;drops:number;statuses:Record<string,number>;outcomes:Record<string,number>};
+const counters=():Counters=>({requests:0,pending:0,completed:0,totalMs:0,minMs:null,maxMs:null,drops:0,statuses:{},outcomes:{}});
+function mergeCounters(target:Counters,source:Counters){
+ for(const k of ['requests','pending','completed','totalMs','drops'] as const)target[k]+=source[k];
+ if(source.minMs!==null)target.minMs=target.minMs===null?source.minMs:Math.min(target.minMs,source.minMs);
+ if(source.maxMs!==null)target.maxMs=target.maxMs===null?source.maxMs:Math.max(target.maxMs,source.maxMs);
+ for(const k of ['statuses','outcomes'] as const)for(const [name,n] of Object.entries(source[k]))target[k][name]=(target[k][name]??0)+n;
+ return target;
+}
+const summary=(c:Counters)=>({...clone(c),averageMs:c.completed?c.totalMs/c.completed:null});
 export class Statistics {
-  groups=new Map<string,Row>(); overflow=0;
-  begin(meta:Row){const dims={virtualHost:meta.virtualHost,virtualClient:meta.virtualClient,testUuid:meta.testUuid,operationId:meta.operationId};const key=JSON.stringify(dims);let group=this.groups.get(key);if(!group){if(this.groups.size>=10000){this.overflow++;return ()=>{}}group={...dims,requests:0,pending:0,completed:0,totalMs:0,drops:0,statuses:{}};this.groups.set(key,group)}group.requests++;group.pending++;return (status:number|null,ms:number)=>{group.pending--;group.completed++;group.totalMs+=ms;if(status===null)group.drops++;else group.statuses[status]=(group.statuses[status]??0)+1}}
-  snapshot(filter:Row={}){const groups=[...this.groups.values()].filter(g=>matches(g,filter));return {groups:clone(groups),overflow:this.overflow,requests:groups.reduce((n,g)=>n+g.requests,0),pending:groups.reduce((n,g)=>n+g.pending,0)}}
+ private groups=new Map<string,Row&Counters>();private endpoints=new Map<string,Row&Counters>();
+ private total=counters();private overflowTotals=counters();private maxGroups:number;private runId:string;
+ constructor(maxGroups=10000,runId:string=randomUUID()){if(!Number.isSafeInteger(maxGroups)||maxGroups<1)fail(400,'Invalid statistics capacity');this.maxGroups=maxGroups;this.runId=runId}
+ begin(meta:Row){
+  const dims={virtualHost:meta.virtualHost??null,virtualClient:meta.virtualClient??null,testUuid:meta.testUuid??null,operationId:meta.operationId??null};
+  const key=JSON.stringify(dims);let group=this.groups.get(key);
+  if(!group&&this.groups.size<this.maxGroups){group={...dims,...counters()};this.groups.set(key,group)}
+  // operationId comes only from the finite loaded Arena, or null for unmatched requests.
+  const endpointKey=JSON.stringify(dims.operationId);let endpoint=this.endpoints.get(endpointKey);
+  if(!endpoint){endpoint={operationId:dims.operationId,...counters()};this.endpoints.set(endpointKey,endpoint)}
+  const targets=[this.total,endpoint,group??this.overflowTotals];
+  for(const c of targets){c.requests++;c.pending++}
+  let finished=false;
+  return (status:number|null,ms:number,outcome='HTTP')=>{
+   if(finished)return;finished=true;
+   for(const c of targets){c.pending--;c.completed++;c.totalMs+=ms;c.minMs=c.minMs===null?ms:Math.min(c.minMs,ms);c.maxMs=c.maxMs===null?ms:Math.max(c.maxMs,ms);if(status===null)c.drops++;else c.statuses[status]=(c.statuses[status]??0)+1;c.outcomes[outcome]=(c.outcomes[outcome]??0)+1}
+  }
+ }
+ snapshot(filter:Row={}){
+  const allowed=['virtualHost','virtualClient','testUuid','operationId'];if(Object.keys(filter).some(k=>!allowed.includes(k)))fail(400,'Invalid statistics filter');
+  const groups=[...this.groups.values()].filter(g=>matches(g,filter));
+  const keys=Object.keys(filter),global=keys.length===0,endpointOnly=keys.length===1&&keys[0]==='operationId';
+  const exact=global||endpointOnly||this.overflowTotals.requests===0;
+  const byEndpoint=new Map<string,Row&Counters>();
+  for(const g of groups){const key=JSON.stringify(g.operationId);let e=byEndpoint.get(key);if(!e){e={operationId:g.operationId,...counters()};byEndpoint.set(key,e)}mergeCounters(e,g)}
+  const endpointRows=global||endpointOnly?[...this.endpoints.values()].filter(e=>matches(e,filter)):[...byEndpoint.values()];
+  const total=global?this.total:endpointRows.reduce((c,e)=>mergeCounters(c,e),counters());
+  return {runId:this.runId,...summary(total),exact,overflow:this.overflowTotals.requests,overflowTotals:summary(this.overflowTotals),maxGroups:this.maxGroups,retainedGroups:this.groups.size,groups:groups.map(g=>({...g,...summary(g)})),endpoints:endpointRows.map(e=>({...e,...summary(e)}))};
+ }
 }
