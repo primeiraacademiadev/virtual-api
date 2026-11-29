@@ -8,7 +8,7 @@ Outcomes: HTTP (including deliberate hook HTTP errors), REJECTED (routing/contra
 
 ## Retention
 
-TRANSACTION_BYTES defaults to 5000000 serialized UTF-8 bytes, TRANSACTION_ENTRY_BYTES to 256000, capped by total capacity. Effective minimum 1024 bytes. Oversized records omit whole fields in a deterministic order, with truncation.omitted and truncation.originalBytes; extreme records retain a minimal summary. Old entries are evicted FIFO only as needed. This is serialized data size, not total process memory. No disk persistence.
+TRANSACTION_BYTES defaults to 100000000 serialized UTF-8 bytes, TRANSACTION_ENTRY_BYTES to 5000000, capped by total capacity. Effective minimum 1024 bytes. Oversized records omit whole fields in a deterministic order, with truncation.omitted and truncation.originalBytes; extreme records retain a minimal summary. Old entries are evicted FIFO only as needed. This is serialized data size, not total process memory. No disk persistence. See [Configuration](configuration.md) for sizing examples and independent HTTP body limits.
 
 Authorization, proxy-authorization, cookie, set-cookie and x-api-key header values are redacted case-insensitively. No generic payload anonymization: use synthetic data exclusively, including URLs, identifiers and custom headers. Logs correlate by transactionId rather than duplicating request/response bodies.
 
