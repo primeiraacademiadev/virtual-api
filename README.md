@@ -55,3 +55,5 @@ See [Host-scoped JSON database](docs/database.md) for configuration, CRUD, filte
 See [JavaScript operation handlers](docs/handlers.md) for context, response validation and independent timeout configuration.
 
 See [Transaction journal](docs/transactions.md) for outcomes, retention, truncation and correlation.
+
+See [Hooks and fault injection](docs/hooks.md) for host isolation, selectors, precedence and limits.
