@@ -46,7 +46,7 @@ function initial(schema){
  if(schema.type==='object'||schema.properties)return Object.fromEntries(Object.entries(schema.properties||{}).filter(([k])=>schema.required?.includes(k)).map(([k,v])=>[k,initial(v)]));
  if(schema.type==='array')return [];if(schema.type==='boolean')return false;if(['integer','number'].includes(schema.type))return schema.minimum??0;if(schema.type==='string')return '';return null;
 }
-function RawField({value,onChange}){const [draft,setDraft]=useState(JSON.stringify(value??null,null,2));const [error,setError]=useState('');return <><textarea value={draft} onChange={e=>{setDraft(e.target.value);try{onChange(parse(e.target.value));setError('')}catch{setError('Invalid JSON; last valid value retained')}}}/>{error&&<small role="alert">{error}</small>}</>}
+function RawField({value,onChange}){const [draft,setDraft]=useState(JSON.stringify(value??null,null,2));const [error,setError]=useState('');return <><textarea value={draft} onChange={e=>{setDraft(e.target.value);try{onChange(parse(e.target.value));e.target.setCustomValidity('');setError('')}catch{e.target.setCustomValidity('Invalid JSON');setError('Invalid JSON; correct before submitting')}}}/>{error&&<small role="alert">{error}</small>}</>}
 function Field({schema,value,onChange}){
  if(schema?.enum)return <select value={JSON.stringify(value)} onChange={e=>onChange(parse(e.target.value))}>{schema.enum.map(x=><option key={JSON.stringify(x)} value={JSON.stringify(x)}>{JSON.stringify(x)}</option>)}</select>;
  if(schema?.oneOf||schema?.anyOf||schema?.allOf||!schema)return <RawField value={value} onChange={onChange}/>;
@@ -61,6 +61,7 @@ function ResponseEditor({item,endpoints,onResolve,active}){
  const defs=endpoints.find(x=>x.id===item.operationId)?.definition?.responses||{};
  const definition=n=>defs[n]||defs[String(n)[0]+'XX']||defs.default;
  const initialStatus=item.response?.status??Number(Object.keys(defs).find(x=>/^2\\d\\d$/.test(x))||200);
+ const editorRef=useRef(null);
  const [status,setStatus]=useState(initialStatus),[now,setNow]=useState(Date.now()),[busy,setBusy]=useState(false),[error,setError]=useState('');
  const schema=definition(status)?.content?.['application/json']?.schema;
  const seed=definition(initialStatus)?.content?.['application/json'];
@@ -71,10 +72,10 @@ function ResponseEditor({item,endpoints,onResolve,active}){
  const remaining=Math.max(0,Math.ceil((item.expiresAt-now)/1000)),disabled=busy||!active||remaining===0;
  const bodyAllowed=item.request?.method!=='HEAD'&&![204,205,304].includes(status);
  const submit=async(type)=>{setError('');setBusy(true);try{
-  let resolution={type};if(type==='RESPONSE'){if(!Number.isInteger(status)||status<200||status>599)throw Error('Invalid HTTP status');const h=parse(headers);if(!h||typeof h!=='object'||Array.isArray(h)||Object.values(h).some(v=>typeof v!=='string'))throw Error('Headers must be a JSON object with string values');resolution={type,status,headers:h,...(hasBody&&bodyAllowed?{body:raw?parse(json):data}:{})}}
+  let resolution={type};if(type==='RESPONSE'){if(editorRef.current?.querySelector(':invalid'))throw Error('Correct invalid editor fields before sending');if(!Number.isInteger(status)||status<200||status>599)throw Error('Invalid HTTP status');const h=parse(headers);if(!h||typeof h!=='object'||Array.isArray(h)||Object.values(h).some(v=>typeof v!=='string'))throw Error('Headers must be a JSON object with string values');resolution={type,status,headers:h,...(hasBody&&bodyAllowed?{body:raw?parse(json):data}:{})}}
   await onResolve(resolution);
  }catch(e){setError(e.message)}finally{setBusy(false)}};
- return <article><h3>Resolve {item.id}</h3><p>{item.phase} · {item.operationId} · {remaining}s remaining {!active?'· No longer pending':''}</p>
+ return <article ref={editorRef}><h3>Resolve {item.id}</h3><p>{item.phase} · {item.operationId} · {remaining}s remaining {!active?'· No longer pending':''}</p>
  <details><summary>Original request / response</summary><pre>{JSON.stringify({request:item.request,response:item.response},null,2)}</pre></details>
  <label>Status <input type="number" min="200" max="599" value={status} onChange={e=>{const n=Number(e.target.value);setStatus(n);const media=definition(n)?.content?.['application/json'];const v=media?.example??initial(media?.schema);setData(v);setJson(JSON.stringify(v,null,2));setHasBody(!!media);setRaw(!media?.schema)}}/></label>
  <label>Headers (JSON object)<JsonEditor value={headers} onChange={setHeaders}/></label>
