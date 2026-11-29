@@ -7,6 +7,7 @@ import {pathToFileURL} from 'node:url';
 import {loadArena,validate,defaultResponse} from './arena.ts';
 import {Journal,Hosts,HttpError,fail,matches} from './state.ts';
 import type {Row} from './state.ts';
+import {runHandler} from './handler.ts';
 import {Controls,Statistics} from './controls.ts';
 
 const envNumber=(key:string,fallback:number)=>{const n=Number(process.env[key]??fallback);if(!Number.isSafeInteger(n)||n<1)throw Error('Invalid '+key);return n};
@@ -22,7 +23,9 @@ export async function createRuntime(directory:string){
  const arena=await loadArena(directory);const runId=randomUUID();
  const logs=new Journal(envNumber('LOG_BYTES',2_000_000),runId,'logId'),transactions=new Journal(envNumber('TRANSACTION_BYTES',5_000_000),runId);
  const log=(event:string,details:Row={})=>logs.add({level:'INFO',component:event.split('_')[0].toLowerCase(),event,...details});
- const controls=new Controls(log),stats=new Statistics(),active=new Map<string,{host:string,controller:AbortController}>();
+ const handlerTimeoutMs=envNumber('HANDLER_TIMEOUT_MS',30000),interceptionTimeoutMs=envNumber('INTERCEPTION_TIMEOUT_MS',300000),consoleTimeoutMs=envNumber('CONSOLE_TIMEOUT_MS',360000);
+ if([handlerTimeoutMs,interceptionTimeoutMs,consoleTimeoutMs].some(n=>n>2147483647))throw Error('Timeout exceeds timer limit');
+ const controls=new Controls(log,interceptionTimeoutMs),stats=new Statistics(),active=new Map<string,{host:string,controller:AbortController}>();
  const hosts=new Hosts(arena.seed,log,envNumber('HOST_TTL_SECONDS',3600),id=>{controls.clearHost(id);for(const x of active.values())if(x.host===id)x.controller.abort()},envNumber('CLIENT_TOMBSTONE_TTL_SECONDS',3600),envNumber('CLIENT_TOMBSTONE_CAPACITY',10000),envNumber('DATABASE_BYTES',5_000_000));
  const sweep=setInterval(()=>hosts.sweep(),250);sweep.unref();
  for(const rule of arena.manifest.hooks??[])controls.add(rule);
@@ -45,9 +48,7 @@ export async function createRuntime(directory:string){
    if(before.type==='RESPONSE')response=before;
    else {
     if(op.handler){
-     log('FUNCTION_STARTED',meta);
-     let timer:ReturnType<typeof setTimeout>|undefined;let cancel:()=>void=()=>{};
-     try{response=await Promise.race([Promise.resolve().then(()=>op.handler({request,database:db.observed((event,details)=>log(event,{...details,...meta,source:'handler'}),guard),operation:op.op,client:{virtualClient:meta.virtualClient,testUuid:meta.testUuid},signal:controller.signal,logger:(event:string,details:Row={})=>log(event,{...details,...meta})})),new Promise((_,reject)=>{timer=setTimeout(()=>reject(new HttpError(504,'Handler timeout')),10000);cancel=()=>reject(new HttpError(410,'Request cancelled'));controller.signal.addEventListener('abort',cancel,{once:true})})]) as Row}finally{clearTimeout(timer);controller.signal.removeEventListener('abort',cancel);log('FUNCTION_FINISHED',meta)}
+     response=await runHandler({handler:op.handler,request,db,operation:op.op,meta,signal:controller.signal,guard,timeoutMs:handlerTimeoutMs,log});
     }else response=defaultResponse(op);
     if(!response||typeof response!=='object')fail(500,'Handler must return response');
     if(controller.signal.aborted){res.destroy();return}
@@ -63,7 +64,7 @@ export async function createRuntime(directory:string){
   try{
    hosts.sweep();const url=new URL(req.url??'/','http://localhost');const p=url.pathname.split('/').filter(Boolean).map(decodeURIComponent);const method=req.method;
    if(method==='GET'&&p[0]==='health')return send(res,200,{runId,status:'ok'});
-   if(method==='GET'&&p[0]==='project')return send(res,200,{manifest:arena.manifest,runId});
+   if(method==='GET'&&p[0]==='project')return send(res,200,{manifest:arena.manifest,runId,timeouts:{handlerTimeoutMs,interceptionTimeoutMs,consoleTimeoutMs}});
    if(method==='GET'&&p[0]==='endpoints')return send(res,200,endpoints());
    if(method==='GET'&&p[0]==='functions')return send(res,200,endpoints().filter(e=>e.hasHandler));
    if(method==='GET'&&['logs','transactions','statistics','interceptions'].includes(p[0])){
