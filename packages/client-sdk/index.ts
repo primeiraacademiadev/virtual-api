@@ -21,7 +21,10 @@ export interface ExplorerRequest {clientId:string;operationId:string;params?:Rec
 export type ExplorerResult={status:number;headers:Filter;bodyText:string;truncated:boolean}|{status:null;transportError:string};
 export interface EventResources {logs:Page<LogEntry>;transactions:Page<Transaction>;statistics:Statistics;interceptions:Interception[]}
 export interface StreamOptions {after?:number;runId?:string;limit?:number;signal?:AbortSignal;reconnect?:boolean;retryMs?:number}
-export class ManagementError extends Error {constructor(public status:number,public responseText:string){super('HTTP '+status+': '+responseText);this.name='ManagementError'}}
+export class ManagementError extends Error {
+ readonly status:number;readonly responseText:string;
+ constructor(status:number,responseText:string){super('HTTP '+status+': '+responseText);this.name='ManagementError';this.status=status;this.responseText=responseText}
+}
 const enc=encodeURIComponent;
 export class VirtualApiClient {
  readonly base:string;
