@@ -1,8 +1,8 @@
 import {createServer,request as httpRequest,validateHeaderName,validateHeaderValue} from 'node:http';
 import type {IncomingMessage,ServerResponse} from 'node:http';
 import {randomUUID} from 'node:crypto';
-import {readFile} from 'node:fs/promises';
-import {resolve} from 'node:path';
+import {readFile,readdir,realpath} from 'node:fs/promises';
+import {resolve,dirname,join} from 'node:path';
 import {pathToFileURL} from 'node:url';
 import {loadArena,validate,defaultResponse,mediaType,preferredJsonMedia,responseHeaders,FORM_MEDIA} from './arena.ts';
 import {Journal,Hosts,HttpError,fail,matches} from './state.ts';
@@ -19,11 +19,28 @@ const envNumber=(key:string,fallback:number)=>{const n=Number(process.env[key]??
 async function body(req:IncomingMessage,maxBytes:number,allowed?:Record<string,unknown>){let size=0;const chunks:Buffer[]=[];for await(const c of req){const b=Buffer.from(c);size+=b.length;if(size>maxBytes)fail(413,'Request too large');chunks.push(b)}if(!size)return undefined;if(allowed&&!Object.hasOwn(allowed,mediaType(req.headers['content-type'])))fail(415,'Unsupported request media type');if(allowed&&mediaType(req.headers['content-type'])===FORM_MEDIA)return decodeForm(Buffer.concat(chunks));try{return JSON.parse(Buffer.concat(chunks).toString())}catch{fail(400,'Invalid JSON')}}
 function send(res:ServerResponse,status:number,data?:any,headers:Row={},maxBytes=Number.MAX_SAFE_INTEGER){if(!Number.isInteger(status)||status<200||status>599)fail(500,'Invalid response status');const type=mediaType(Object.entries(headers).find(([k])=>k.toLowerCase()==='content-type')?.[1]??'application/json');const payload=responsePayload(type,data,maxBytes);for(const [k,v] of Object.entries(headers)){if(!['content-length','transfer-encoding','connection'].includes(k.toLowerCase()))res.setHeader(k,String(v))}if(payload!==undefined&&!res.hasHeader('content-type'))res.setHeader('content-type','application/json');res.statusCode=status;res.end(payload)}
 const errorResponse=(error:unknown)=>({status:error instanceof HttpError?error.status:500,body:{error:error instanceof HttpError?error.message:'Internal simulation error'}});
+// Load only built console artifacts from a trusted directory; request URLs never reach the filesystem.
+async function consoleAssets(){
+ const assets=new Map<string,{data:Buffer,type:string}>();
+ try{
+  const root=await realpath(resolve('packages/console/dist'));
+  const index=await realpath(join(root,'index.html'));
+  if(dirname(index)===root)assets.set('/',{data:await readFile(index),type:'text/html'});
+  const dir=await realpath(join(root,'assets'));
+  if(dirname(dir)!==root)return assets;
+  for(const file of await readdir(dir,{withFileTypes:true})){
+   if(!file.isFile()||!/^[-\w.]+\.(js|css)$/.test(file.name))continue;
+   const path=join(dir,file.name);
+   assets.set('/assets/'+file.name,{data:await readFile(path),type:file.name.endsWith('.js')?'text/javascript':'text/css'});
+  }
+ }catch{/* Console is optional for contract-only runtime. */}
+ return assets;
+}
 const queryObject=(url:URL)=>Object.fromEntries(url.searchParams);
 function filters(url:URL){let f:Row={};const raw=url.searchParams.get('filter');if(raw){try{f=JSON.parse(raw)}catch{fail(400,'Invalid filter')}if(!f||typeof f!=='object'||Array.isArray(f))fail(400,'Invalid filter')}for(const k of ['virtualHost','virtualClient','testUuid','operationId','level','component','event','transactionId','outcome','request.method','request.path']){const v=url.searchParams.get(k);if(v!==null)f[k]=v}const status=url.searchParams.get('status');if(status!==null){if(status==='null')f.status=null;else if(/^\d{3}$/.test(status)&&Number(status)>=200&&Number(status)<=599)f.status=Number(status);else fail(400,'Invalid status filter')}return f}
 const readNumber=(url:URL,key:string,fallback:number,max:number)=>{const n=Number(url.searchParams.get(key)??fallback);if(!Number.isSafeInteger(n)||n<0||n>max)fail(400,'Invalid '+key);return n};
 export async function createRuntime(directory:string){
- const arena=await loadArena(directory);const runId=randomUUID();
+ const arena=await loadArena(directory);const runId=randomUUID();const staticAssets=await consoleAssets();
  const requestBodyBytes=envNumber('REQUEST_BODY_BYTES',1_000_000),handlerResponseBytes=envNumber('HANDLER_RESPONSE_BYTES',1_000_000);
  const transactionBytes=envNumber('TRANSACTION_BYTES',100_000_000),transactionEntryBytes=Math.min(transactionBytes,envNumber('TRANSACTION_ENTRY_BYTES',5_000_000));
  if(transactionEntryBytes<1024)throw Error('Transaction capacity must be at least 1024 bytes');
@@ -66,7 +83,7 @@ export async function createRuntime(directory:string){
     if(controller.signal.aborted){drop();return}
     stage='after';const after=await controls.apply('AFTER',ctx,response,controller.signal);if(after.type==='DROP'||controller.signal.aborted){drop();return}if(after.type==='RESPONSE'){response=after;if(after.reason==='INTERCEPTION_TIMEOUT')outcome='INTERCEPTION_TIMEOUT';}
    }
-   guard();stage='send';status=response.status;send(res,response.status,response.body,responseHeaders(op,response.status,response.body,response.headers),handlerResponseBytes);if(outcome!=='INTERCEPTION_TIMEOUT')outcome='HTTP';
+   guard();stage='send';status=response.status;const headers=responseHeaders(op,response.status,response.body,response.headers);for(const key of Object.keys(headers))if(['content-security-policy','x-content-type-options'].includes(key.toLowerCase()))delete headers[key];headers['content-security-policy']="sandbox; default-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";headers['x-content-type-options']='nosniff';send(res,response.status,response.body,headers,handlerResponseBytes);if(outcome!=='INTERCEPTION_TIMEOUT')outcome='HTTP';
   }catch(e){if(controller.signal.aborted||res.destroyed){outcome=cancelled();res.destroy();status=null}else{outcome=stage==='handler'?(e instanceof HttpError&&e.status===504&&e.message==='Handler timeout'?'HANDLER_TIMEOUT':'HANDLER_ERROR'):stage==='admission'?'REJECTED':'ENGINE_ERROR';response=errorResponse(e);status=response.status;try{if(!res.headersSent){for(const name of res.getHeaderNames())res.removeHeader(name);send(res,status,response.body)}else{res.destroy();status=null}}catch{res.destroy();status=null}log('REQUEST_ERROR',{...meta,level:status!==null&&status>=500?'ERROR':'WARN',message:stage==='handler'?'Handler failed':e instanceof HttpError?e.message:'Simulation error'})}}
   finally{active.delete(transactionId);res.off('close',abort);const durationMs=performance.now()-start;(finishStats??stats.begin(meta))(status,durationMs,outcome);transactions.add(boundedTransaction({...meta,request,response:status===null?null:{status,body:request.method==='HEAD'||[204,205,304].includes(status)?undefined:response?.body,headers:res.getHeaders()},status,durationMs,outcome,hooks:applied,hookDecisions},transactionEntryBytes));log('REQUEST_FINISHED',{...meta,status,durationMs,outcome})}
  });
@@ -145,7 +162,7 @@ export async function createRuntime(directory:string){
      fail(404,'Database endpoint not found');
     }
    }
-   if(method==='GET'&&(url.pathname==='/'||url.pathname.startsWith('/assets/'))){const filename=url.pathname==='/'?'index.html':url.pathname.slice(1);if(!/^(index\.html|assets\/[\w.-]+)$/.test(filename))fail(404,'Not found');try{const data=await readFile(resolve('packages/console/dist',filename));res.setHeader('content-type',filename.endsWith('.js')?'text/javascript':filename.endsWith('.css')?'text/css':'text/html');return res.end(data)}catch{fail(404,'Console not built')}}
+   if(method==='GET'&&(url.pathname==='/'||url.pathname.startsWith('/assets/'))){const asset=staticAssets.get(url.pathname);if(!asset)fail(404,'Console asset not found');res.setHeader('content-type',asset.type);res.setHeader('x-content-type-options','nosniff');return res.end(asset.data)}
    fail(404,'Management endpoint not found');
   }catch(e){const r=errorResponse(e);if(!res.headersSent)send(res,r.status,r.body);else res.end()}
  });

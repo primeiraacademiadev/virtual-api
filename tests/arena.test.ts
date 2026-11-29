@@ -112,7 +112,7 @@ test('HTML, redirect header examples and binary response bytes',async()=>{
   const runtime=await createRuntime(dir),ports=await runtime.start();
   try{
    const api='http://127.0.0.1:'+ports.apiPort,mgmt='http://127.0.0.1:'+ports.managementPort;
-   const login=await fetch(api+'/login');assert.equal(login.headers.get('content-type'),'text/html');assert.equal(await login.text(),'<html>login</html>');
+   const login=await fetch(api+'/login');assert.equal(login.headers.get('content-type'),'text/html');assert.match(login.headers.get('content-security-policy')??'',/sandbox/);assert.equal(login.headers.get('x-content-type-options'),'nosniff');assert.equal(await login.text(),'<html>login</html>');
    const redirect=await fetch(api+'/redirect',{redirect:'manual'});assert.equal(redirect.status,302);assert.equal(redirect.headers.get('location'),'/login');assert.equal(await redirect.text(),'');
    const response=await fetch(api+'/pdf');assert.equal(response.headers.get('content-type'),'application/pdf');assert.deepEqual(Buffer.from(await response.arrayBuffer()),pdf);
    assert.equal((await fetch(api+'/unconfigured')).status,501);
