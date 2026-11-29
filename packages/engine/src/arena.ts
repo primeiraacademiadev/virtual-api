@@ -7,7 +7,7 @@ import formatsModule from 'ajv-formats';
 import type {FormatsPlugin} from 'ajv-formats';
 import {parse} from 'yaml';
 import {fail,clone} from './state.ts';
-import type {ArenaManifest,Handler} from '../../arena-sdk/index.ts';
+import type {ArenaManifest,Handler,HandlerResponse} from '../../arena-sdk/index.ts';
 const addFormats=formatsModule as unknown as FormatsPlugin;
 const methods=['get','post','put','patch','delete','head','options','trace'];
 const object=(x:any)=>x!==null&&typeof x==='object'&&!Array.isArray(x);
@@ -116,7 +116,7 @@ function candidates(s:any,depth=0):any[]{
  return out.filter(x=>x!==undefined).slice(0,64);
 }
 export function example(s:any):any{return candidates(s)[0]??null}
-export function defaultResponse(operation:any){
+export function defaultResponse(operation:any):HandlerResponse{
  const responses=operation.op.responses??{};
  const key=Object.keys(responses).filter(k=>/^2\d\d$/.test(k)).sort()[0]??(responses['2XX']?'2XX':undefined)??Object.keys(responses).filter(k=>/^[2-5]\d\d$/.test(k)).sort()[0]??(responses.default?'default':undefined);
  if(!key)fail(501,'No supported default response');
