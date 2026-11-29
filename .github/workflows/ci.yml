@@ -21,6 +21,7 @@ jobs:
         with:
           node-version: '24'
       - run: npm ci --ignore-scripts
+      - run: node scripts/check-release-version.mjs
       - run: npm run typecheck
       - name: Verify publishable Client SDK
         run: node scripts/check-client-package.mjs
