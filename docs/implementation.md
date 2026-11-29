@@ -27,3 +27,5 @@ See [Transaction journal](transactions.md) for outcomes, retention, truncation a
 See [Hooks](hooks.md) and [Configuration](configuration.md).
 
 See [Interactive interception](interceptions.md) for exactly-once resolution, configurable pending capacity and editor semantics.
+
+For the complete management API mapping, typed SDK and standalone Docker acceptance, see [SDK guide](sdk.md). Configuration defaults and limits are maintained in [Configuration](configuration.md).
