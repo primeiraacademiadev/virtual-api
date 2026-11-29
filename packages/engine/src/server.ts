@@ -10,6 +10,7 @@ import type {Row} from './state.ts';
 import {boundedTransaction} from './transaction.ts';
 import type {Outcome} from './transaction.ts';
 import {runHandler} from './handler.ts';
+import type {HandlerRequest} from '../../arena-sdk/index.ts';
 import {Controls,Statistics} from './controls.ts';
 
 const envNumber=(key:string,fallback:number)=>{const n=Number(process.env[key]??fallback);if(!Number.isSafeInteger(n)||n<1)throw Error('Invalid '+key);return n};
@@ -57,7 +58,7 @@ export async function createRuntime(directory:string){
    if(before.type==='RESPONSE'){response=before;if(before.reason==='INTERCEPTION_TIMEOUT')outcome='INTERCEPTION_TIMEOUT';}
    else {
     if(op.handler){
-     stage='handler';response=await runHandler({handler:op.handler,request,db,operation:op.op,meta,signal:controller.signal,guard,timeoutMs:handlerTimeoutMs,maxResponseBytes:handlerResponseBytes,log});
+     stage='handler';response=await runHandler({handler:op.handler,request:request as HandlerRequest,db,operation:op.op,meta,signal:controller.signal,guard,timeoutMs:handlerTimeoutMs,maxResponseBytes:handlerResponseBytes,log});
     }else{stage='default';response=defaultResponse(op);}
     if(!response||typeof response!=='object')fail(500,'Handler must return response');
     if(controller.signal.aborted){drop();return}
