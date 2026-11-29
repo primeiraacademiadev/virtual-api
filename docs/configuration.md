@@ -20,6 +20,9 @@ All values are read at engine startup from environment variables. Numeric settin
 | HANDLER_TIMEOUT_MS | 30000 | Handler protection timeout |
 | INTERCEPTION_TIMEOUT_MS | 300000 | Default interactive interception timeout |
 | CONSOLE_TIMEOUT_MS | 360000 | Console HTTP fetch timeout |
+| HOOK_CAPACITY | 1000 | Maximum active hooks across the engine |
+| HOOK_RULE_BYTES | 64000 | Maximum serialized registered hook size |
+| HOOK_MAX_DELAY_MS | 60000 | Maximum injected delay per hook (milliseconds) |
 
 Timeout milliseconds must not exceed 2147483647. Transaction entry effective capacity must be at least 1024 bytes. Per-hook interception timeout overrides the default; independent BEFORE and AFTER waits can require a longer console timeout. The HTTP server request reception timeout is currently fixed at 30 seconds; it does not cap handler or interception execution.
 
