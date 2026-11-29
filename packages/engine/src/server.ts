@@ -20,7 +20,7 @@ const safeHeaders=(headers:Row)=>Object.fromEntries(Object.entries(headers).map(
 function safeRequest(r:Row){return {...r,headers:safeHeaders(r.headers??{})}}
 export async function createRuntime(directory:string){
  const arena=await loadArena(directory);const runId=randomUUID();
- const logs=new Journal(envNumber('LOG_BYTES',2_000_000),runId),transactions=new Journal(envNumber('TRANSACTION_BYTES',5_000_000),runId);
+ const logs=new Journal(envNumber('LOG_BYTES',2_000_000),runId,'logId'),transactions=new Journal(envNumber('TRANSACTION_BYTES',5_000_000),runId);
  const log=(event:string,details:Row={})=>logs.add({level:'INFO',component:event.split('_')[0].toLowerCase(),event,...details});
  const controls=new Controls(log),stats=new Statistics(),active=new Map<string,{host:string,controller:AbortController}>();
  const hosts=new Hosts(arena.seed,log,envNumber('HOST_TTL_SECONDS',3600),id=>{controls.clearHost(id);for(const x of active.values())if(x.host===id)x.controller.abort()});
@@ -37,7 +37,7 @@ export async function createRuntime(directory:string){
    const url=new URL(req.url??'/','http://localhost');const op=arena.operations.find(x=>x.method===req.method&&x.regex.test(url.pathname));
    const client=typeof meta.virtualClient==='string'?meta.virtualClient:undefined;
    const host=hosts.resolve(client);meta={...meta,virtualHost:host.id,operationId:op?.id??null};finishStats=stats.begin(meta);active.set(transactionId,{host:host.id,controller});
-   if(!op)fail(404,'Endpoint not found');
+   log('REQUEST_STARTED',meta);if(!op)fail(404,'Endpoint not found');
    const parts=op.regex.exec(url.pathname)!;request={method:req.method,path:url.pathname,params:Object.fromEntries(op.names.map((k:string,i:number)=>[k,decodeURIComponent(parts[i+1])])),query:queryObject(url),headers:req.headers,body:await body(req)};
    if(controller.signal.aborted){res.destroy();return}validate(op,request);const ctx={...meta,meta,request,applied};
    const before=await controls.apply('BEFORE',ctx,undefined,controller.signal);
@@ -45,8 +45,9 @@ export async function createRuntime(directory:string){
    if(before.type==='RESPONSE')response=before;
    else {
     if(op.handler){
+     log('FUNCTION_STARTED',meta);
      let timer:ReturnType<typeof setTimeout>|undefined;let cancel:()=>void=()=>{};
-     try{response=await Promise.race([Promise.resolve().then(()=>op.handler({request,database:host.db,operation:op.op,client:{virtualClient:meta.virtualClient,testUuid:meta.testUuid},signal:controller.signal,logger:(event:string,details:Row={})=>log(event,{...details,...meta})})),new Promise((_,reject)=>{timer=setTimeout(()=>reject(new HttpError(504,'Handler timeout')),10000);cancel=()=>reject(new HttpError(410,'Request cancelled'));controller.signal.addEventListener('abort',cancel,{once:true})})]) as Row}finally{clearTimeout(timer);controller.signal.removeEventListener('abort',cancel)}
+     try{response=await Promise.race([Promise.resolve().then(()=>op.handler({request,database:host.db.observed((event,details)=>log(event,{...details,...meta,source:'handler'})),operation:op.op,client:{virtualClient:meta.virtualClient,testUuid:meta.testUuid},signal:controller.signal,logger:(event:string,details:Row={})=>log(event,{...details,...meta})})),new Promise((_,reject)=>{timer=setTimeout(()=>reject(new HttpError(504,'Handler timeout')),10000);cancel=()=>reject(new HttpError(410,'Request cancelled'));controller.signal.addEventListener('abort',cancel,{once:true})})]) as Row}finally{clearTimeout(timer);controller.signal.removeEventListener('abort',cancel);log('FUNCTION_FINISHED',meta)}
     }else response=defaultResponse(op);
     if(!response||typeof response!=='object')fail(500,'Handler must return response');
     if(controller.signal.aborted){res.destroy();return}
@@ -66,8 +67,8 @@ export async function createRuntime(directory:string){
    if(method==='GET'&&p[0]==='endpoints')return send(res,200,endpoints());
    if(method==='GET'&&p[0]==='functions')return send(res,200,endpoints().filter(e=>e.hasHandler));
    if(method==='GET'&&['logs','transactions','statistics','interceptions'].includes(p[0])){
-    const filter=filters(url);let cursor=readNumber(url,'after',0,Number.MAX_SAFE_INTEGER);const lastEvent=req.headers['last-event-id'];if(typeof lastEvent==='string'&&p[1]==='stream'&&['logs','transactions'].includes(p[0])){const [previousRun,previousCursor]=lastEvent.split(':');if(previousRun===runId&&/^\d+$/.test(previousCursor))cursor=Number(previousCursor);else cursor=0;}const limit=Math.max(1,readNumber(url,'limit',100,1000));const journal=p[0]==='logs'?logs:transactions;
-    const snapshot=()=>{if(p[0]==='statistics')return stats.snapshot(filter);if(p[0]==='interceptions')return [...controls.pending.values()].map(x=>x.data).filter(x=>matches(x,filter));const result=journal.read(cursor,filter,limit);cursor=result.cursor;return result};
+    const filter=filters(url);let cursor=readNumber(url,'after',0,Number.MAX_SAFE_INTEGER);let previousRunId=url.searchParams.get('runId')??undefined;const lastEvent=req.headers['last-event-id'];if(typeof lastEvent==='string'&&p[1]==='stream'&&['logs','transactions'].includes(p[0])){const [previousRun,previousCursor]=lastEvent.split(':');if(/^\d+$/.test(previousCursor)&&Number.isSafeInteger(Number(previousCursor))){previousRunId=previousRun;cursor=Number(previousCursor);}}const limit=Math.max(1,readNumber(url,'limit',100,1000));const journal=p[0]==='logs'?logs:transactions;
+    const snapshot=()=>{if(p[0]==='statistics')return stats.snapshot(filter);if(p[0]==='interceptions')return [...controls.pending.values()].map(x=>x.data).filter(x=>matches(x,filter));const result=journal.read(cursor,filter,limit,previousRunId);cursor=result.cursor;previousRunId=result.runId;return result};
     if(p[1]==='stream')return stream(req,res,snapshot);if(p[1]==='info'&&p[0]==='logs')return send(res,200,logs.read(0,{},1));return send(res,200,snapshot());
    }
    if(p[0]==='interceptions'&&p[1]&&method==='POST'){controls.resolve(p[1],await body(req)??{});return send(res,204)}
@@ -91,11 +92,11 @@ export async function createRuntime(directory:string){
     }
     if(p[2]==='database'){
      if(!p[3]&&method==='GET')return send(res,200,h.db.names());
-     const q=filters(url);const input=['POST','PATCH'].includes(method??'')?await body(req):undefined;const c=hosts.get(h.id).db.collection(p[3]);
+     const q=filters(url);const input=['POST','PATCH'].includes(method??'')?await body(req):undefined;const c=hosts.get(h.id).db.observed((event,details)=>log(event,{...details,virtualHost:h.id,source:'management'})).collection(p[3]);
      if(method==='GET')return send(res,200,p[4]==='count'?{count:c.count(q)}:p[4]==='one'?c.findOne(q):c.find(q));
-     if(method==='POST'){const row=c.insert(input);log('DATABASE_INSERT',{virtualHost:h.id,collection:p[3]});return send(res,201,row)}
-     if(method==='PATCH'){const b=input??{};const count=c.update(b.filter??{},b.patch??{});log('DATABASE_UPDATE',{virtualHost:h.id,count});return send(res,200,{count})}
-     if(method==='DELETE'){const count=c.delete(q);log('DATABASE_DELETE',{virtualHost:h.id,count});return send(res,200,{count})}
+     if(method==='POST'){const row=c.insert(input);return send(res,201,row)}
+     if(method==='PATCH'){const b=input??{};const count=c.update(b.filter??{},b.patch??{});return send(res,200,{count})}
+     if(method==='DELETE'){const count=c.delete(q);return send(res,200,{count})}
     }
    }
    if(method==='GET'&&(url.pathname==='/'||url.pathname.startsWith('/assets/'))){const filename=url.pathname==='/'?'index.html':url.pathname.slice(1);if(!/^(index\.html|assets\/[\w.-]+)$/.test(filename))fail(404,'Not found');try{const data=await readFile(resolve('packages/console/dist',filename));res.setHeader('content-type',filename.endsWith('.js')?'text/javascript':filename.endsWith('.css')?'text/css':'text/html');return res.end(data)}catch{fail(404,'Console not built')}}
@@ -104,6 +105,6 @@ export async function createRuntime(directory:string){
  });
  api.requestTimeout=30000;management.requestTimeout=30000;
  const listen=(server:ReturnType<typeof createServer>,port:number,bind:string)=>new Promise<number>((ok,reject)=>{server.once('error',reject);server.listen(port,bind,()=>{server.off('error',reject);ok((server.address() as any).port)})});
- return {api,management,hosts,logs,transactions,controls,stats,async start(apiPort=0,managementPort=0,bind='127.0.0.1'){const a=await listen(api,apiPort,bind);try{return {apiPort:a,managementPort:await listen(management,managementPort,bind)}}catch(e){api.close();throw e}},async close(){clearInterval(sweep);for(const x of active.values())x.controller.abort();for(const s of streams)s.end();await Promise.all([api,management].map(s=>new Promise<void>(ok=>{s.close(()=>ok());s.closeAllConnections()})))}};
+ return {api,management,hosts,logs,transactions,controls,stats,async start(apiPort=0,managementPort=0,bind='127.0.0.1'){const a=await listen(api,apiPort,bind);try{return {apiPort:a,managementPort:await listen(management,managementPort,bind)}}catch(e){api.close();throw e}},async close(){log('ENGINE_STOPPING');clearInterval(sweep);for(const x of active.values())x.controller.abort();for(const s of streams)s.end();await Promise.all([api,management].map(s=>new Promise<void>(ok=>{s.close(()=>ok());s.closeAllConnections()})))}};
 }
 if(process.argv[1]&&import.meta.url===pathToFileURL(resolve(process.argv[1])).href){const runtime=await createRuntime(process.env.ARENA_DIR??'arenas/example');const ports=await runtime.start(envNumber('API_PORT',8080),envNumber('MANAGEMENT_PORT',3000),process.env.BIND_ADDRESS??'127.0.0.1');console.log(JSON.stringify(ports));for(const signal of ['SIGINT','SIGTERM'])process.once(signal,()=>{void runtime.close().then(()=>process.exit(0))})}
