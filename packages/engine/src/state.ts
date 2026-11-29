@@ -12,15 +12,16 @@ export function matches(row:any, query:Row={}):boolean {
 }
 export class Journal {
   private rows:Row[]=[]; private bytes=0; private next=1;
-  maxBytes:number;runId:string;constructor(maxBytes=2_000_000,runId=randomUUID()){this.maxBytes=maxBytes;this.runId=runId}
-  add(row:Row){const entry={...clone(row),id:this.next++,runId:this.runId,timestamp:new Date().toISOString()}; const size=Buffer.byteLength(JSON.stringify(entry)); if(size>this.maxBytes){this.rows=[];this.bytes=0;return entry;}if(size<=this.maxBytes){this.rows.push(entry);this.bytes+=size;while(this.bytes>this.maxBytes){this.bytes-=Buffer.byteLength(JSON.stringify(this.rows.shift()));}}return entry;}
-  read(after=0,filter:Row={},limit=100){const first=this.rows[0]?.id??this.next;const candidates=this.rows.filter(r=>r.id>after);const selected=candidates.filter(r=>matches(r,filter)).slice(0,limit);const cursor=selected.length===limit?selected.at(-1)!.id:this.next-1;return {runId:this.runId,first,last:this.next-1,cursor,gap:after<first-1,bytes:this.bytes,maxBytes:this.maxBytes,entries:clone(selected)};}
+  maxBytes:number;runId:string;private idKey:string;constructor(maxBytes=2_000_000,runId=randomUUID(),idKey='id'){this.maxBytes=maxBytes;this.runId=runId;this.idKey=idKey}
+  add(row:Row){const entry={...clone(row),[this.idKey]:this.next++,runId:this.runId,timestamp:new Date().toISOString()}; const size=Buffer.byteLength(JSON.stringify(entry)); if(size>this.maxBytes){this.rows=[];this.bytes=0;return entry;}if(size<=this.maxBytes){this.rows.push(entry);this.bytes+=size;while(this.bytes>this.maxBytes){this.bytes-=Buffer.byteLength(JSON.stringify(this.rows.shift()));}}return entry;}
+  read(after=0,filter:Row={},limit=100,previousRunId?:string){const reset=previousRunId!==undefined&&previousRunId!==this.runId||after>this.next-1;if(reset)after=0;const first=this.rows[0]?.[this.idKey]??this.next;const candidates=this.rows.filter(r=>r[this.idKey]>after);const selected=candidates.filter(r=>matches(r,filter)).slice(0,limit);const cursor=selected.length===limit?selected.at(-1)![this.idKey]:this.next-1;return {runId:this.runId,reset,first,last:this.next-1,cursor,gap:after<first-1,missing:after<first-1?{from:after+1,to:first-1}:null,bytes:this.bytes,maxBytes:this.maxBytes,entries:clone(selected)};}
 }
 export class Database {
   private data:Record<string,Row[]>;
   private maxBytes:number;constructor(seed:Record<string,Row[]>={},maxBytes=5_000_000){this.maxBytes=maxBytes;this.data=Object.assign(Object.create(null),clone(seed));this.check(this.data)}
   private check(data:any){if(Buffer.byteLength(JSON.stringify(data))>this.maxBytes)fail(507,'Database capacity exceeded')}
   names(){return Object.keys(this.data)}
+  observed(log:(event:string,details:Row)=>void){const db=this;return {names(){const result=db.names();log('DATABASE_LIST',{count:result.length});return result},collection(name:string){const c=db.collection(name);const invoke=<T>(event:string,fn:()=>T,count:(result:T)=>number):T=>{try{const result=fn();log(event,{collection:name,count:count(result)});return result}catch(e){log('DATABASE_ERROR',{collection:name,operation:event,level:'WARN',status:e instanceof HttpError?e.status:500});throw e}};return {find:(q:Row={})=>invoke('DATABASE_FIND',()=>c.find(q),r=>r.length),findOne:(q:Row={})=>invoke('DATABASE_FIND_ONE',()=>c.findOne(q),r=>r===null?0:1),count:(q:Row={})=>invoke('DATABASE_COUNT',()=>c.count(q),r=>r),insert:(row:Row)=>invoke('DATABASE_INSERT',()=>c.insert(row),()=>1),update:(q:Row,p:Row)=>invoke('DATABASE_UPDATE',()=>c.update(q,p),r=>r),delete:(q:Row)=>invoke('DATABASE_DELETE',()=>c.delete(q),r=>r)}}}}
   collection(name:string){
     if(!/^[\w-]{1,100}$/.test(name))fail(400,'Invalid collection');
     const rows=()=>this.data[name]??[];
