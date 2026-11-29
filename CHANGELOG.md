@@ -2,6 +2,17 @@
 
 All published Virtual API artifacts share a stable SemVer version. Arena versions are independent. See ADR 0009.
 
+## [0.1.1]
+
+- Support structured JSON media types, including JSON:API and problem details, with representation-specific request validation (#24).
+- Support URL-encoded scalar request forms and Explorer encoding (#25).
+- Support text/HTML, binary PDF and octet-stream responses, redirects and binary Explorer previews (#26).
+- Preserve repeated query values and redact known credential query fields in retained history (#27).
+- Harden simulation response headers, separate management JSON serialization, allowlist console assets, run the container as non-root, and restrict build inputs and CI installation.
+- Resolve SonarCloud security and reliability findings.
+
+Compatibility notes: explicit response security headers are enforced; repeated declared scalar query parameters are rejected. Form history bodies are redacted. Binary response bodies use canonical Base64 in the SDK and decoded bytes on the wire. No Accept negotiation or arbitrary form nesting. Trusted synthetic-data testing only.
+
 ## [0.1.0]
 
 Initial standalone release.
