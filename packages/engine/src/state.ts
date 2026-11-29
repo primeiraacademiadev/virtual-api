@@ -31,7 +31,7 @@ export function jsonValue(value:any,ancestors=new Set<any>(),depth=0):void {
  ancestors.delete(value);
 }
 function jsonObject(value:any,label:string):void{if(!value||typeof value!=='object'||Array.isArray(value))fail(400,'Expected '+label+' object');jsonValue(value)}
-function jsonEqual(a:any,b:any):boolean{
+export function jsonEqual(a:any,b:any):boolean{
  if(a===b)return true;if(a===null||b===null||typeof a!=='object'||typeof b!=='object')return false;
  if(Array.isArray(a)||Array.isArray(b))return Array.isArray(a)&&Array.isArray(b)&&a.length===b.length&&a.every((v:any,i:number)=>jsonEqual(v,b[i]));
  const keys=Object.keys(a);return keys.length===Object.keys(b).length&&keys.every(k=>Object.hasOwn(b,k)&&jsonEqual(a[k],b[k]));
