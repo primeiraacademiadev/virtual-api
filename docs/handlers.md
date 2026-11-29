@@ -16,7 +16,7 @@ Example:
 
 ## Response
 
-Return an object with integer status 200–599, optional string-valued HTTP headers and optional JSON body. Invalid structure, invalid headers, forbidden framing headers, invalid JSON, bodies over 1 MB or bodies on 204/205/304 produce HTTP 500. Response structure is validated; handler output is not checked against the OpenAPI response schema. Hooks can deliberately override output for negative tests. Unexpected exceptions produce HTTP 500; engine HttpError statuses are preserved. Lifecycle logs distinguish success, error, timeout and cancellation.
+Return an object with integer status 200–599, optional string-valued HTTP headers and optional JSON body. Invalid structure, invalid headers, forbidden framing headers, invalid JSON, bodies over HANDLER_RESPONSE_BYTES (default 1 MB) or bodies on 204/205/304 produce HTTP 500. Response structure is validated; handler output is not checked against the OpenAPI response schema. Hooks can deliberately override output for negative tests. Unexpected exceptions produce HTTP 500; engine HttpError statuses are preserved. Lifecycle logs distinguish success, error, timeout and cancellation.
 
 ## Independent time budgets
 
