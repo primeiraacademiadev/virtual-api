@@ -11,3 +11,5 @@ Management routes: GET /health, /project, /endpoints, /functions, /virtual-hosts
 Hooks match by scope, operation and selectors; greater specificity wins, then priority, then insertion order. One rule per phase. BEFORE response short-circuits the handler. AFTER faults may hide an already committed mutation. Statistics retain aggregate counts independently of journal. SSE sends periodic snapshots or incremental journal pages.
 
 This is a trusted-network developer tool, not a production service. The SDK exposes the management API with typed host/rule/response objects and async SSE iteration. See tests/runtime.test.ts for automation examples.
+
+See [Application Log](application-log.md) for the structured log schema, cursor and runId protocol, retention gaps, and console history behavior.
