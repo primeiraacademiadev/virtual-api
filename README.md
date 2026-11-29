@@ -57,3 +57,5 @@ See [JavaScript operation handlers](docs/handlers.md) for context, response vali
 See [Transaction journal](docs/transactions.md) for outcomes, retention, truncation and correlation.
 
 See [Hooks and fault injection](docs/hooks.md) for host isolation, selectors, precedence and limits.
+
+See [Interactive interception](docs/interceptions.md) for manual response control and negative testing.
