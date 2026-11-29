@@ -1,4 +1,12 @@
-# ADR 0001 — Standalone ephemeral virtualization
-Status: accepted design, implementation under validation.
+# ADR 0001 — Standalone architecture
 
-Virtual API is independent from Virtual Inbox. The engine, console, SDK and Arena definitions are separate workspace components. An Arena defines OpenAPI, synthetic initial JSON state, trusted JavaScript handlers and optional default hooks. Runtime changes never write to Arena files. Default Host is shared; explicit client association routes to an isolated logical host. Hosts expire after absolute TTL; an explicit extension adds duration. Removed client associations leave a bounded one-hour tombstone to prevent silent fallback. This is routing, not authentication or a security boundary. The console uses the management API only. Separate listeners prevent provider endpoint collisions. Logs, transaction history, statistics and databases are bounded memory structures. SaaS and untrusted code execution are out of scope. License selection remains with repository owner.
+Status: Accepted
+
+## Context
+External API dependencies make automated tests unreliable and difficult to control. Virtual Inbox solves a different protocol problem.
+
+## Decision
+Virtual API is independent of Virtual Inbox and shares no runtime dependency with it. Use Node.js/TypeScript for the engine and SDK, React for the console and npm workspaces for the monorepo. Maintain distinct engine, console, SDK and Arena components. Use Node 24 in CI and Docker, commit the npm lockfile and install with npm ci.
+
+## Consequences
+Components evolve independently without introducing provider-specific code into the engine. The initial platform is not a SaaS offering. See ADRs 0002–0008 for the remaining decisions.
