@@ -28,7 +28,7 @@ export async function createRuntime(directory:string){
  const log=(event:string,details:Row={})=>logs.add({level:'INFO',component:event.split('_')[0].toLowerCase(),event,...details});
  const handlerTimeoutMs=envNumber('HANDLER_TIMEOUT_MS',30000),interceptionTimeoutMs=envNumber('INTERCEPTION_TIMEOUT_MS',300000),consoleTimeoutMs=envNumber('CONSOLE_TIMEOUT_MS',360000);
  if([handlerTimeoutMs,interceptionTimeoutMs,consoleTimeoutMs].some(n=>n>2147483647))throw Error('Timeout exceeds timer limit');
- const controls=new Controls(log,interceptionTimeoutMs,{maxRules:envNumber('HOOK_CAPACITY',1000),maxRuleBytes:envNumber('HOOK_RULE_BYTES',64000),maxDelayMs:envNumber('HOOK_MAX_DELAY_MS',60000)}),stats=new Statistics(),active=new Map<string,{host:string,controller:AbortController}>();
+ const controls=new Controls(log,interceptionTimeoutMs,{maxRules:envNumber('HOOK_CAPACITY',1000),maxRuleBytes:envNumber('HOOK_RULE_BYTES',64000),maxDelayMs:envNumber('HOOK_MAX_DELAY_MS',60000),maxPending:envNumber('INTERCEPTION_CAPACITY',100)}),stats=new Statistics(),active=new Map<string,{host:string,controller:AbortController}>();
  const hosts=new Hosts(arena.seed,log,envNumber('HOST_TTL_SECONDS',3600),id=>{controls.clearHost(id);for(const x of active.values())if(x.host===id)x.controller.abort('HOST_CANCELLED')},envNumber('CLIENT_TOMBSTONE_TTL_SECONDS',3600),envNumber('CLIENT_TOMBSTONE_CAPACITY',10000),envNumber('DATABASE_BYTES',5_000_000));
  const sweep=setInterval(()=>hosts.sweep(),250);sweep.unref();
  const registerHook=(rule:Row)=>{if(!rule||typeof rule!=='object'||Array.isArray(rule))fail(400,'Invalid rule');const id=rule.virtualHost===undefined?'default':rule.virtualHost;if(typeof id!=='string'||!id.trim())fail(400,'Invalid virtual host');hosts.get(id);if(rule.operationId!==undefined&&!arena.operations.some(o=>o.id===rule.operationId))fail(400,'Unknown operation');return controls.add(rule)};
@@ -81,7 +81,7 @@ export async function createRuntime(directory:string){
     if(p[0]==='transactions'&&p[1]&&p[1]!=='stream'){const entry=transactions.read(0,{transactionId:p[1]},1).entries[0];if(!entry)fail(404,'Transaction not retained');return send(res,200,entry)}
     if(p[1]==='stream')return stream(req,res,snapshot);if(p[1]==='info'&&p[0]==='logs')return send(res,200,logs.read(0,{},1));return send(res,200,snapshot());
    }
-   if(p[0]==='interceptions'&&p[1]&&method==='POST'){const resolution=await body(req,requestBodyBytes)??{};hosts.sweep();controls.resolve(p[1],resolution);return send(res,204)}
+   if(p[0]==='interceptions'&&p[1]&&p.length===2&&method==='POST'){const resolution=await body(req,requestBodyBytes)??{};hosts.sweep();controls.resolve(p[1],resolution);return send(res,204)}
    if(p[0]==='hooks'){
     if(method==='GET'){const filter=filters(url);return send(res,200,[...controls.rules.values()].filter(r=>matches(r,filter)))}
     if(method==='POST'){const rule=await body(req,requestBodyBytes);return send(res,201,registerHook(rule))}
