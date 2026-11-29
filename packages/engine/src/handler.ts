@@ -13,7 +13,7 @@ export interface HandlerContext {
 }
 export interface HandlerResponse {status:number;headers?:Record<string,string>;body?:unknown}
 export type Handler=(context:HandlerContext)=>HandlerResponse|Promise<HandlerResponse>;
-export function validateHandlerResponse(value:any):HandlerResponse {
+export function validateHandlerResponse(value:any,maxBytes=1_000_000):HandlerResponse {
  if(!value||typeof value!=='object'||Array.isArray(value)||!Number.isInteger(value.status)||value.status<200||value.status>599)fail(500,'Invalid handler response status');
  const headers:Record<string,string>=Object.create(null);
  if(value.headers!==undefined){
@@ -27,11 +27,11 @@ export function validateHandlerResponse(value:any):HandlerResponse {
  if(value.body!==undefined){
   if(value.status===204||value.status===205||value.status===304)fail(500,'Handler status forbids body');
   try{jsonValue(value.body)}catch{fail(500,'Invalid handler response JSON')}
-  if(Buffer.byteLength(JSON.stringify(value.body))>1_000_000)fail(500,'Handler response too large');
+  if(Buffer.byteLength(JSON.stringify(value.body))>maxBytes)fail(500,'Handler response too large');
  }
  return {status:value.status,headers,body:value.body===undefined?undefined:clone(value.body)};
 }
-export async function runHandler(options:{handler:Handler;request:Row;db:Database;operation:Row;meta:Row;signal:AbortSignal;guard:()=>void;timeoutMs:number;log:(event:string,details:Row)=>void}):Promise<HandlerResponse>{
+export async function runHandler(options:{handler:Handler;request:Row;db:Database;operation:Row;meta:Row;signal:AbortSignal;guard:()=>void;timeoutMs:number;maxResponseBytes?:number;log:(event:string,details:Row)=>void}):Promise<HandlerResponse>{
  const {handler,request,db,operation,meta,signal,guard,timeoutMs,log}=options;
  const local=new AbortController();let open=true,timedOut=false;const started=performance.now(),deadline=started+timeoutMs;
  const close=()=>{open=false;local.abort()};
@@ -48,7 +48,7 @@ export async function runHandler(options:{handler:Handler;request:Row;db:Databas
   const work=Promise.resolve().then(()=>{
    check();
    return handler({request:clone(request),database:db.observed((event,details)=>log(event,{...details,...meta,source:'handler'}),check),operation:clone(operation),client:{virtualClient:meta.virtualClient,testUuid:meta.testUuid},virtualHost:meta.virtualHost,transactionId:meta.transactionId,operationId:meta.operationId,signal:local.signal,logger:(event,details={})=>{check();log(event,{...details,...meta})}});
-  }).then(value=>{check();return validateHandlerResponse(value)});
+  }).then(value=>{check();return validateHandlerResponse(value,options.maxResponseBytes)});
   const result=await Promise.race([stop,work]);
   log('FUNCTION_FINISHED',{...meta,outcome:'SUCCESS',durationMs:performance.now()-started});
   return result;
