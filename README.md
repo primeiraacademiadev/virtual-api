@@ -1,2 +1,45 @@
-# virtual-api
-API Virtualization for automated testing
+# Virtual API
+
+API virtualization for automated testing. Virtual API simulates external HTTP APIs from trusted OpenAPI contracts, synthetic fixtures and JavaScript handlers, independently of Virtual Inbox.
+
+## Architecture
+
+- **Engine** — OpenAPI routing, isolated virtual hosts, in-memory databases, hooks, fault injection, interception and observability.
+- **Console** — React interface using the management API.
+- **SDK** — TypeScript client for automated test orchestration.
+- **Arena** — independently maintained provider contract, fixtures, handlers and defaults. The example Arena is supplied; TOConline is a separate delivery.
+
+The simulated API and management API use separate listeners. State is ephemeral; restarting restores the initial Arena data. Missing or unknown virtual clients use the shared default host, while registered clients route to isolated hosts. This is a trusted test environment, not an authorization boundary or a production service. Use synthetic data only.
+
+## Quick start
+
+Requires Node.js 24 (recommended) and npm.
+
+```sh
+npm ci --ignore-scripts
+npm run typecheck
+npm test
+npm run build
+npm start
+```
+
+Console and management API: http://127.0.0.1:3000  
+Simulated API: http://127.0.0.1:8080
+
+```sh
+curl http://127.0.0.1:8080/items
+docker build -t virtual-api .
+docker run --rm -p 127.0.0.1:3000:3000 -p 127.0.0.1:8080:8080 virtual-api
+```
+
+Set ARENA_DIR to select a different trusted Arena. Do not expose either listener to untrusted networks.
+
+## Documentation
+
+- [Developer guide](docs/implementation.md)
+- [Architecture decisions](docs/adr/README.md)
+- [Licensing policy](docs/adr/0008-licensing.md)
+
+## Licensing
+
+Engine and console are proprietary. The SDK is MIT-licensed. Arenas are licensed individually; absent an explicit Arena license, no redistribution or other license is granted beyond applicable law. See component notices and the licensing ADR. Third-party dependencies retain their own licenses.
