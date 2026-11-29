@@ -38,3 +38,7 @@ The automated npm publishing path cannot be fully validated until the first pack
 ## Consumer acceptance
 
 From an unrelated directory, install the exact npm versions and pull the exact image tag. The TOConline Arena repository will then compile its handlers with the Arena SDK, build a derived image and exercise it using the Client SDK. No Virtual API source clone is allowed for this external acceptance.
+
+## Registry validation delay
+
+A successful npm publish can precede public registry availability while automated review runs. The release job polls the exact version with bounded retries; it does not republish during verification. If verification times out, inspect both package versions in npm before retrying. Do not retry publishing while a submitted version is still validating. Once both versions are public, rerun only the failed npm job; the existing-version checks skip publication. Never rerun the successful immutable Docker publication or move the tag. The original tagged workflow is unchanged by later fixes on main.

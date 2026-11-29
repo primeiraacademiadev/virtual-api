@@ -116,6 +116,26 @@ jobs:
             fi
             npm publish --workspace "$PACKAGE" --access public --registry=https://registry.npmjs.org --provenance
           done
+      - name: Verify public registry availability
+        timeout-minutes: 12
+        env:
+          VERSION: ${{ needs.guard.outputs.version }}
+        run: |
+          set -euo pipefail
           for SDK in client-sdk arena-sdk; do
-            test "$(npm view "@virtual-api/$SDK@$VERSION" version --registry=https://registry.npmjs.org)" = "$VERSION"
+            PACKAGE="@virtual-api/$SDK"
+            available=false
+            for attempt in $(seq 1 20); do
+              if actual=$(npm view "$PACKAGE@$VERSION" version --registry=https://registry.npmjs.org --prefer-online --fetch-retries=0 --fetch-timeout=10000 2>/dev/null) && [ "$actual" = "$VERSION" ]; then
+                echo "$PACKAGE@$VERSION available"
+                available=true
+                break
+              fi
+              echo "$PACKAGE@$VERSION not yet visible (attempt $attempt/20)"
+              if [ "$attempt" -lt 20 ]; then sleep 15; fi
+            done
+            if [ "$available" != true ]; then
+              echo "::error::$PACKAGE@$VERSION not publicly available after bounded verification. Check npm review status before retrying publication."
+              exit 1
+            fi
           done
