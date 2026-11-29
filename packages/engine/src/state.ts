@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import type {ArenaDatabase} from '../../arena-sdk/index.ts';
 export type Json = any;
 export type Row = Record<string, Json>;
 export const clone = <T>(x:T):T => structuredClone(x);
@@ -49,7 +50,7 @@ export class Database {
  names(){return Object.keys(this.data)}
  info(){return {bytes:Buffer.byteLength(JSON.stringify(this.data)),maxBytes:this.maxBytes,collections:this.names().map(name=>({name,count:this.data[name].length}))}}
  reset(){this.data=Object.assign(Object.create(null),clone(this.initial))}
- observed(log:(event:string,details:Row)=>void,guard:()=>void=()=>{}){
+ observed(log:(event:string,details:Row)=>void,guard:()=>void=()=>{}):ArenaDatabase{
   const db=this;return {names(){guard();const result=db.names();log('DATABASE_LIST',{count:result.length});return result},info(){guard();return db.info()},reset(){guard();db.reset();log('DATABASE_RESET',{})},collection(name:string){
    guard();const c=db.collection(name);const invoke=<T>(event:string,fn:()=>T,count:(result:T)=>number):T=>{try{guard();const result=fn();log(event,{collection:name,count:count(result)});return result}catch(e){log('DATABASE_ERROR',{collection:name,operation:event,level:'WARN',status:e instanceof HttpError?e.status:500});throw e}};
    return {find:(q:Row={})=>invoke('DATABASE_FIND',()=>c.find(q),r=>r.length),findOne:(q:Row={})=>invoke('DATABASE_FIND_ONE',()=>c.findOne(q),r=>r===null?0:1),count:(q:Row={})=>invoke('DATABASE_COUNT',()=>c.count(q),r=>r),insert:(row:Row)=>invoke('DATABASE_INSERT',()=>c.insert(row),()=>1),update:(q:Row,patch:Row)=>invoke('DATABASE_UPDATE',()=>c.update(q,patch),r=>r),delete:(q:Row)=>invoke('DATABASE_DELETE',()=>c.delete(q),r=>r)}
