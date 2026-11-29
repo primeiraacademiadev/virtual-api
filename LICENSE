@@ -1,0 +1,12 @@
+Virtual API — component licensing notice
+
+The engine (packages/engine), console (packages/console), and repository material
+not explicitly licensed otherwise are proprietary. All rights reserved by their
+respective copyright holders. No general permission to copy, modify, distribute,
+or commercially exploit these materials is granted by this notice, except as
+permitted by applicable law or applicable GitHub platform terms.
+
+The SDK (packages/client-sdk) is licensed under the MIT License in
+packages/client-sdk/LICENSE. Arenas are licensed individually; in the absence
+of an explicit license, all rights are reserved. Third-party dependencies retain
+their respective licenses.
