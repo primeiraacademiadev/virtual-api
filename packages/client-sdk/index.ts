@@ -21,6 +21,10 @@ export class VirtualApiClient {
  detach(id:string,clientId:string){return this.request(this.host(id)+'/clients/'+enc(clientId),'DELETE')}
  endpoints(){return this.request('/endpoints')}
  functions(){return this.request('/functions')}
+ databaseInfo(id:string){return this.request<{bytes:number;maxBytes:number;collections:{name:string;count:number}[]}>(this.host(id)+'/database/@info')}
+ resetDatabase(id:string){return this.request(this.host(id)+'/database','POST')}
+ findOne(id:string,collection:string,filter:Filter={}){return this.request<Json>(this.host(id)+'/database/'+enc(collection)+'/one'+this.q(filter))}
+ count(id:string,collection:string,filter:Filter={}){return this.request<{count:number}>(this.host(id)+'/database/'+enc(collection)+'/count'+this.q(filter))}
  collections(id:string){return this.request<string[]>(this.host(id)+'/database')}
  find(id:string,collection:string,filter:Filter={}){return this.request<Json[]>(this.host(id)+'/database/'+enc(collection)+this.q(filter))}
  insert(id:string,collection:string,data:Filter){return this.request(this.host(id)+'/database/'+enc(collection),'POST',data)}
