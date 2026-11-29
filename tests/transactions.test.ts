@@ -5,7 +5,7 @@ import {boundedTransaction} from '../packages/engine/src/transaction.ts';
 import {Journal} from '../packages/engine/src/state.ts';
 import {createRuntime} from '../packages/engine/src/server.ts';
 test('large transactions retain bounded metadata without clearing history',()=>{
- const j=new Journal(10000,'synthetic-run');
+ const j=new Journal(10000,'00000000-0000-4000-8000-000000000007');
  j.add({transactionId:'previous'});
  const entry=boundedTransaction({transactionId:'large',virtualHost:'default',outcome:'HTTP',status:200,durationMs:1,request:{method:'POST',path:'/items',headers:{authorization:'synthetic-secret'},body:'x'.repeat(20000)},response:{status:200,body:'y'.repeat(20000),headers:{'set-cookie':'synthetic-cookie'}}},1024);
  j.add(entry);const p=j.read();assert.equal(p.entries.length,2);assert.ok(p.entries[1].truncation.omitted.includes('request.body'));assert.ok(p.entries[1].truncation.omitted.includes('response.body'));assert.ok(Buffer.byteLength(JSON.stringify(p.entries[1]))<=1024);assert.ok(!JSON.stringify(p).includes('synthetic-secret'));assert.ok(!JSON.stringify(p).includes('synthetic-cookie'));assert.equal(p.gap,false);
