@@ -13,7 +13,7 @@ import {runHandler} from './handler.ts';
 import {Controls,Statistics} from './controls.ts';
 
 const envNumber=(key:string,fallback:number)=>{const n=Number(process.env[key]??fallback);if(!Number.isSafeInteger(n)||n<1)throw Error('Invalid '+key);return n};
-async function body(req:IncomingMessage){let size=0;const chunks:Buffer[]=[];for await(const c of req){const b=Buffer.from(c);size+=b.length;if(size>1_000_000)fail(413,'Request too large');chunks.push(b)}if(!size)return undefined;try{return JSON.parse(Buffer.concat(chunks).toString())}catch{fail(400,'Invalid JSON')}}
+async function body(req:IncomingMessage,maxBytes:number){let size=0;const chunks:Buffer[]=[];for await(const c of req){const b=Buffer.from(c);size+=b.length;if(size>maxBytes)fail(413,'Request too large');chunks.push(b)}if(!size)return undefined;try{return JSON.parse(Buffer.concat(chunks).toString())}catch{fail(400,'Invalid JSON')}}
 function send(res:ServerResponse,status:number,data?:any,headers:Row={}){if(!Number.isInteger(status)||status<200||status>599)fail(500,'Invalid response status');const payload=data===undefined?undefined:JSON.stringify(data);for(const [k,v] of Object.entries(headers)){if(!['content-length','transfer-encoding','connection'].includes(k.toLowerCase()))res.setHeader(k,String(v))}if(payload!==undefined&&!res.hasHeader('content-type'))res.setHeader('content-type','application/json');res.statusCode=status;res.end(payload)}
 const errorResponse=(error:unknown)=>({status:error instanceof HttpError?error.status:500,body:{error:error instanceof HttpError?error.message:'Internal simulation error'}});
 const queryObject=(url:URL)=>Object.fromEntries(url.searchParams);
@@ -21,7 +21,8 @@ function filters(url:URL){let f:Row={};const raw=url.searchParams.get('filter');
 const readNumber=(url:URL,key:string,fallback:number,max:number)=>{const n=Number(url.searchParams.get(key)??fallback);if(!Number.isSafeInteger(n)||n<0||n>max)fail(400,'Invalid '+key);return n};
 export async function createRuntime(directory:string){
  const arena=await loadArena(directory);const runId=randomUUID();
- const transactionBytes=envNumber('TRANSACTION_BYTES',5_000_000),transactionEntryBytes=Math.min(transactionBytes,envNumber('TRANSACTION_ENTRY_BYTES',256000));
+ const requestBodyBytes=envNumber('REQUEST_BODY_BYTES',1_000_000),handlerResponseBytes=envNumber('HANDLER_RESPONSE_BYTES',1_000_000);
+ const transactionBytes=envNumber('TRANSACTION_BYTES',100_000_000),transactionEntryBytes=Math.min(transactionBytes,envNumber('TRANSACTION_ENTRY_BYTES',5_000_000));
  if(transactionEntryBytes<1024)throw Error('Transaction capacity must be at least 1024 bytes');
  const logs=new Journal(envNumber('LOG_BYTES',2_000_000),runId,'logId'),transactions=new Journal(transactionBytes,runId);
  const log=(event:string,details:Row={})=>logs.add({level:'INFO',component:event.split('_')[0].toLowerCase(),event,...details});
@@ -47,14 +48,14 @@ export async function createRuntime(directory:string){
    const supplied=req.headers['virtual-client'];if(supplied!==undefined&&(typeof supplied!=='string'||supplied.includes(',')))fail(400,'Invalid virtual-client header');const client=typeof supplied==='string'?supplied:undefined;
    const host=hosts.resolve(client),db=host.db;const guard=()=>{hosts.assertCurrent(host,db);if(controller.signal.aborted)fail(410,'Request cancelled')};meta={...meta,virtualHost:host.id,operationId:op?.id??null};finishStats=stats.begin(meta);active.set(transactionId,{host:host.id,controller});
    log('REQUEST_ADMITTED',meta);if(!op)fail(404,'Endpoint not found');
-   const parts=op.regex.exec(url.pathname)!;request={...request,method:req.method,path:url.pathname,params:Object.fromEntries(op.names.map((k:string,i:number)=>[k,decodeURIComponent(parts[i+1])])),query:queryObject(url),headers:req.headers};request.body=await body(req);
+   const parts=op.regex.exec(url.pathname)!;request={...request,method:req.method,path:url.pathname,params:Object.fromEntries(op.names.map((k:string,i:number)=>[k,decodeURIComponent(parts[i+1])])),query:queryObject(url),headers:req.headers};request.body=await body(req,requestBodyBytes);
    if(controller.signal.aborted){drop();return}guard();validate(op,request);const ctx={...meta,meta,request,applied,hookDecisions};stage='before';
    const before=await controls.apply('BEFORE',ctx,undefined,controller.signal);
    if(before.type==='DROP'||controller.signal.aborted){drop();return}guard();
    if(before.type==='RESPONSE'){response=before;if(before.reason==='INTERCEPTION_TIMEOUT')outcome='INTERCEPTION_TIMEOUT';}
    else {
     if(op.handler){
-     stage='handler';response=await runHandler({handler:op.handler,request,db,operation:op.op,meta,signal:controller.signal,guard,timeoutMs:handlerTimeoutMs,log});
+     stage='handler';response=await runHandler({handler:op.handler,request,db,operation:op.op,meta,signal:controller.signal,guard,timeoutMs:handlerTimeoutMs,maxResponseBytes:handlerResponseBytes,log});
     }else{stage='default';response=defaultResponse(op);}
     if(!response||typeof response!=='object')fail(500,'Handler must return response');
     if(controller.signal.aborted){drop();return}
@@ -79,27 +80,27 @@ export async function createRuntime(directory:string){
     if(p[0]==='transactions'&&p[1]&&p[1]!=='stream'){const entry=transactions.read(0,{transactionId:p[1]},1).entries[0];if(!entry)fail(404,'Transaction not retained');return send(res,200,entry)}
     if(p[1]==='stream')return stream(req,res,snapshot);if(p[1]==='info'&&p[0]==='logs')return send(res,200,logs.read(0,{},1));return send(res,200,snapshot());
    }
-   if(p[0]==='interceptions'&&p[1]&&method==='POST'){const resolution=await body(req)??{};hosts.sweep();controls.resolve(p[1],resolution);return send(res,204)}
+   if(p[0]==='interceptions'&&p[1]&&method==='POST'){const resolution=await body(req,requestBodyBytes)??{};hosts.sweep();controls.resolve(p[1],resolution);return send(res,204)}
    if(p[0]==='hooks'){
     if(method==='GET')return send(res,200,[...controls.rules.values()].filter(r=>matches(r,filters(url))));
-    if(method==='POST'){const rule=await body(req)??{};if(rule.virtualHost)hosts.get(rule.virtualHost);if(rule.operationId&&!arena.operations.some(o=>o.id===rule.operationId))fail(400,'Unknown operation');return send(res,201,controls.add(rule))}
+    if(method==='POST'){const rule=await body(req,requestBodyBytes)??{};if(rule.virtualHost)hosts.get(rule.virtualHost);if(rule.operationId&&!arena.operations.some(o=>o.id===rule.operationId))fail(400,'Unknown operation');return send(res,201,controls.add(rule))}
     if(method==='DELETE'&&p[1]){controls.remove(p[1]);return send(res,204)}
    }
    if(p[0]==='virtual-hosts'){
     if(!p[1]&&method==='GET')return send(res,200,hosts.list());
-    if(!p[1]&&method==='POST'){const b=await body(req)??{};return send(res,201,hosts.describe(hosts.create(b.name,b.ttlSeconds,b.empty)))}
+    if(!p[1]&&method==='POST'){const b=await body(req,requestBodyBytes)??{};return send(res,201,hosts.describe(hosts.create(b.name,b.ttlSeconds,b.empty)))}
     const h=hosts.get(p[1]);
     if(!p[2]&&method==='GET')return send(res,200,hosts.describe(h));
     if(!p[2]&&method==='DELETE'){hosts.remove(h.id);return send(res,204)}
-    if(p[2]==='extend-ttl'&&method==='POST')return send(res,200,hosts.extend(h.id,(await body(req))?.durationSeconds));
+    if(p[2]==='extend-ttl'&&method==='POST')return send(res,200,hosts.extend(h.id,(await body(req,requestBodyBytes))?.durationSeconds));
     if(p[2]==='reset'&&method==='POST'){hosts.reset(h.id);return send(res,204)}
     if(p[2]==='clients'){
      if(method==='GET')return send(res,200,[...h.clients]);
-     if(method==='POST'){hosts.associate(h.id,(await body(req))?.clientId);return send(res,204)}
+     if(method==='POST'){hosts.associate(h.id,(await body(req,requestBodyBytes))?.clientId);return send(res,204)}
      if(method==='DELETE'&&p[3]){hosts.detach(h.id,p[3]);return send(res,204)}
     }
     if(p[2]==='database'){
-     const input=['POST','PATCH'].includes(method??'')?await body(req):undefined;
+     const input=['POST','PATCH'].includes(method??'')?await body(req,requestBodyBytes):undefined;
      const current=hosts.get(h.id),db=current.db;
      const observed=db.observed((event,details)=>log(event,{...details,virtualHost:h.id,source:'management'}),()=>hosts.assertCurrent(current,db));
      if(!p[3]&&method==='GET')return send(res,200,observed.names());
