@@ -39,7 +39,7 @@ export async function createRuntime(directory:string){
    const host=hosts.resolve(client);meta={...meta,virtualHost:host.id,operationId:op?.id??null};finishStats=stats.begin(meta);active.set(transactionId,{host:host.id,controller});
    if(!op)fail(404,'Endpoint not found');
    const parts=op.regex.exec(url.pathname)!;request={method:req.method,path:url.pathname,params:Object.fromEntries(op.names.map((k:string,i:number)=>[k,decodeURIComponent(parts[i+1])])),query:queryObject(url),headers:req.headers,body:await body(req)};
-   validate(op,request);const ctx={...meta,meta,request,applied};
+   if(controller.signal.aborted){res.destroy();return}validate(op,request);const ctx={...meta,meta,request,applied};
    const before=await controls.apply('BEFORE',ctx,undefined,controller.signal);
    if(before.type==='DROP'||controller.signal.aborted){res.destroy();return}
    if(before.type==='RESPONSE')response=before;
@@ -57,7 +57,7 @@ export async function createRuntime(directory:string){
   finally{active.delete(transactionId);res.off('close',abort);const durationMs=performance.now()-start;finishStats?.(status,durationMs);transactions.add({...meta,request:safeRequest(request),response:status===null?null:{...response,headers:safeHeaders(response?.headers??{})},status,durationMs,outcome:status===null?'DROP':'HTTP',hooks:applied});log('REQUEST_FINISHED',{...meta,status,durationMs})}
  });
  const streams=new Set<ServerResponse>();
- function stream(req:IncomingMessage,res:ServerResponse,snapshot:()=>any){if(streams.size>=100)fail(503,'SSE capacity exceeded');res.writeHead(200,{'content-type':'text/event-stream','cache-control':'no-cache','connection':'keep-alive'});streams.add(res);let timer:ReturnType<typeof setInterval>;const stop=()=>{clearInterval(timer);streams.delete(res)};const tick=()=>{try{if(!res.write('data: '+JSON.stringify(snapshot())+'\n\n')){stop();res.end()}}catch{stop();res.end()}};timer=setInterval(tick,500);res.on('close',stop);tick()}
+ function stream(req:IncomingMessage,res:ServerResponse,snapshot:()=>any){if(streams.size>=100)fail(503,'SSE capacity exceeded');res.writeHead(200,{'content-type':'text/event-stream','cache-control':'no-cache','connection':'keep-alive'});streams.add(res);let timer:ReturnType<typeof setInterval>;const stop=()=>{clearInterval(timer);streams.delete(res)};const tick=()=>{try{if(!res.write((()=>{const data=snapshot();return (data.runId&&Number.isSafeInteger(data.cursor)?'id: '+data.runId+':'+data.cursor+'\n':'')+'data: '+JSON.stringify(data)+'\n\n'})())){stop();res.end()}}catch{stop();res.end()}};timer=setInterval(tick,500);res.on('close',stop);tick()}
  const management=createServer(async(req,res)=>{
   try{
    const url=new URL(req.url??'/','http://localhost');const p=url.pathname.split('/').filter(Boolean).map(decodeURIComponent);const method=req.method;
@@ -66,7 +66,7 @@ export async function createRuntime(directory:string){
    if(method==='GET'&&p[0]==='endpoints')return send(res,200,endpoints());
    if(method==='GET'&&p[0]==='functions')return send(res,200,endpoints().filter(e=>e.hasHandler));
    if(method==='GET'&&['logs','transactions','statistics','interceptions'].includes(p[0])){
-    const filter=filters(url);let cursor=readNumber(url,'after',0,Number.MAX_SAFE_INTEGER);const limit=Math.max(1,readNumber(url,'limit',100,1000));const journal=p[0]==='logs'?logs:transactions;
+    const filter=filters(url);let cursor=readNumber(url,'after',0,Number.MAX_SAFE_INTEGER);const lastEvent=req.headers['last-event-id'];if(typeof lastEvent==='string'&&p[1]==='stream'&&['logs','transactions'].includes(p[0])){const [previousRun,previousCursor]=lastEvent.split(':');if(previousRun===runId&&/^\d+$/.test(previousCursor))cursor=Number(previousCursor);else cursor=0;}const limit=Math.max(1,readNumber(url,'limit',100,1000));const journal=p[0]==='logs'?logs:transactions;
     const snapshot=()=>{if(p[0]==='statistics')return stats.snapshot(filter);if(p[0]==='interceptions')return [...controls.pending.values()].map(x=>x.data).filter(x=>matches(x,filter));const result=journal.read(cursor,filter,limit);cursor=result.cursor;return result};
     if(p[1]==='stream')return stream(req,res,snapshot);if(p[1]==='info'&&p[0]==='logs')return send(res,200,logs.read(0,{},1));return send(res,200,snapshot());
    }
@@ -91,10 +91,10 @@ export async function createRuntime(directory:string){
     }
     if(p[2]==='database'){
      if(!p[3]&&method==='GET')return send(res,200,h.db.names());
-     const c=h.db.collection(p[3]);const q=filters(url);
+     const q=filters(url);const input=['POST','PATCH'].includes(method??'')?await body(req):undefined;const c=hosts.get(h.id).db.collection(p[3]);
      if(method==='GET')return send(res,200,p[4]==='count'?{count:c.count(q)}:p[4]==='one'?c.findOne(q):c.find(q));
-     if(method==='POST'){const row=c.insert(await body(req));log('DATABASE_INSERT',{virtualHost:h.id,collection:p[3]});return send(res,201,row)}
-     if(method==='PATCH'){const b=await body(req)??{};const count=c.update(b.filter??{},b.patch??{});log('DATABASE_UPDATE',{virtualHost:h.id,count});return send(res,200,{count})}
+     if(method==='POST'){const row=c.insert(input);log('DATABASE_INSERT',{virtualHost:h.id,collection:p[3]});return send(res,201,row)}
+     if(method==='PATCH'){const b=input??{};const count=c.update(b.filter??{},b.patch??{});log('DATABASE_UPDATE',{virtualHost:h.id,count});return send(res,200,{count})}
      if(method==='DELETE'){const count=c.delete(q);log('DATABASE_DELETE',{virtualHost:h.id,count});return send(res,200,{count})}
     }
    }
