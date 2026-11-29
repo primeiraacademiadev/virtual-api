@@ -2,7 +2,8 @@ import React,{useEffect,useState,useRef} from 'react';
 import {createRoot} from 'react-dom/client';
 import './style.css';
 import {mergeHistory} from './history.mjs';
-async function api(path,method='GET',data){const r=await fetch(path,{method,headers:data===undefined?{}:{'content-type':'application/json'},body:data===undefined?undefined:JSON.stringify(data)});if(!r.ok)throw Error((await r.text())||r.status);return r.status===204?null:r.json()}
+let consoleTimeoutMs=360000;
+async function api(path,method='GET',data){const r=await fetch(path,{signal:AbortSignal.timeout(consoleTimeoutMs),method,headers:data===undefined?{}:{'content-type':'application/json'},body:data===undefined?undefined:JSON.stringify(data)});if(!r.ok)throw Error((await r.text())||r.status);return r.status===204?null:r.json()}
 const parse=s=>JSON.parse(s);
 function JsonEditor({value,onChange}){return <textarea rows={8} value={value} onChange={e=>onChange(e.target.value)} spellCheck={false}/>}
 function App(){
@@ -13,7 +14,7 @@ function App(){
  const action=async(fn)=>{setError('');try{await fn();await refreshHosts();await refresh()}catch(e){setError(String(e.message))}};
  const refreshHosts=async()=>{const h=await api('/virtual-hosts');setHosts(h);return h};
  async function refresh(){let p;if(tab==='Endpoints')p='/endpoints';if(tab==='Database'){const info=await api(path+'/database/@info');setDbInfo(info);p=path+'/database/'+encodeURIComponent(collection)+'?filter='+encodeURIComponent(JSON.stringify(parse(filter)))}if(tab==='Hooks')p='/hooks'+query();if(tab==='Interceptions')p='/interceptions'+query();if(tab==='Logs'||tab==='Transactions')return;if(tab==='Statistics')p='/statistics'+query();if(p){const x=await api(p);setRows(x.entries??x)}}
- useEffect(()=>{refreshHosts().catch(e=>setError(e.message));api('/endpoints').then(setEndpoints).catch(e=>setError(e.message));const timer=setInterval(()=>refreshHosts().catch(e=>setError(e.message)),2000);return()=>clearInterval(timer)},[]);
+ useEffect(()=>{api('/project').then(p=>{consoleTimeoutMs=p.timeouts?.consoleTimeoutMs??360000}).catch(e=>setError(e.message));refreshHosts().catch(e=>setError(e.message));api('/endpoints').then(setEndpoints).catch(e=>setError(e.message));const timer=setInterval(()=>refreshHosts().catch(e=>setError(e.message)),2000);return()=>clearInterval(timer)},[]);
  useEffect(()=>{if(host&&!hosts.some(h=>h.id===host)&&hosts.length)setError('Selected virtual host no longer exists. Select a different context explicitly.')},[host,hosts]);
  useEffect(()=>{
   setRows(null);setSelected(null);let stream,timer,closed=false,busy=false;
