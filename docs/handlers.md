@@ -4,7 +4,7 @@ Trusted Arena modules (.js/.mjs) export a default synchronous or asynchronous fu
 
 ## Context
 
-The HandlerContext and HandlerResponse types are exported from packages/engine/src/handler.ts. The context includes request (method, path, params, query, headers, body), operation (OpenAPI definition), database (host-scoped API), client (virtualClient and testUuid), virtualHost, transactionId, operationId, signal (AbortSignal) and logger(event, details). Request and operation are copied. Database operations remain individually atomic. Context database and logger are revoked after completion, failure, timeout or cancellation; retained collection handles are also guarded. Already committed writes are not rolled back.
+The public HandlerContext, HandlerRequest, HandlerResponse and database interfaces are exported by @virtual-api/arena-sdk. The engine consumes the same source contracts. The context includes request (method, path, params, query, headers, body), operation (OpenAPI definition), database (host-scoped API), client (virtualClient and testUuid), virtualHost, transactionId, operationId, signal (AbortSignal) and logger(event, details). Request and operation are copied. Database operations remain individually atomic. Context database and logger are revoked after completion, failure, timeout or cancellation; retained collection handles are also guarded. Already committed writes are not rolled back.
 
 Example:
 
@@ -22,7 +22,7 @@ Return an object with integer status 200–599, optional string-valued HTTP head
 
 - HANDLER_TIMEOUT_MS: 30000 (30 s). Starts only when the handler starts; BEFORE/AFTER hook waits are excluded. Timeout produces 504, aborts the handler signal and revokes context access. This is engine protection, not the fault simulation mechanism.
 - INTERCEPTION_TIMEOUT_MS: 300000 (5 min). Default for interactive interception; a hook can explicitly override timeoutMs. An unresolved interception returns 504.
-- CONSOLE_TIMEOUT_MS: 360000 (6 min). Browser HTTP request budget, exposed with other values in GET /project and used by console fetch. SSE is not subject to this fetch timeout. Increase if a simulated call needs both BEFORE and AFTER interceptions, whose budgets are independent. Actual simulated-call UI is delivered in #11.
+- CONSOLE_TIMEOUT_MS: 360000 (6 min). Browser HTTP request budget, exposed with other values in GET /project and used by console fetch. SSE is not subject to this fetch timeout. Increase if a simulated call needs both BEFORE and AFTER interceptions, whose budgets are independent. The console uses this budget for API Explorer calls.
 - Positive integer milliseconds, maximum Node timer value 2147483647. Node requestTimeout is an incoming-request reception limit, not a response execution limit.
 
 Client disconnect or host reset/removal cancels active requests; host TTL remains independent. Async code can cooperate using signal. Arbitrary trusted JavaScript runs in the same process: a synchronous infinite loop cannot be interrupted by these timers, and external side effects are not reversible. No workers, sandbox, or untrusted code execution is introduced. Arena authors must avoid blocking the event loop and use only synthetic data.
