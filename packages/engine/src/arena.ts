@@ -6,6 +6,7 @@ import {Ajv} from 'ajv';
 import formatsModule from 'ajv-formats';
 import type {FormatsPlugin} from 'ajv-formats';
 import {parse} from 'yaml';
+import {isTextMedia,isBinaryMedia,decodeBinary} from './representation.ts';
 import {fail,clone} from './state.ts';
 import type {ArenaManifest,Handler,HandlerResponse} from '../../arena-sdk/index.ts';
 const addFormats=formatsModule as unknown as FormatsPlugin;
@@ -38,7 +39,7 @@ export const mediaType=(value:unknown)=>String(value??'').split(';')[0].trim().t
 export const isJsonMedia=(value:string)=>value==='application/json'||/^application\/[a-z0-9!#$%&'^_`|~.+-]+\+json$/.test(value);
 export function preferredJsonMedia(content:any):string|undefined{const keys=Object.keys(content??{});return keys.includes('application/json')?'application/json':keys[0]}
 export const FORM_MEDIA='application/x-www-form-urlencoded';
-function inspectMedia(content:any,label:string,request=false){if(!content)return;if(!object(content)||Object.keys(content).some(k=>(!isJsonMedia(k)&&!(request&&k===FORM_MEDIA))||k.includes('*')))throw Error('Unsupported media type in '+label);if(!Object.keys(content).length)throw Error('Empty content in '+label)}
+function inspectMedia(content:any,label:string,request=false){if(!content)return;if(!object(content)||Object.keys(content).some(k=>(!isJsonMedia(k)&&!(request&&k===FORM_MEDIA)&&!(!request&&(isTextMedia(k)||isBinaryMedia(k))))||k.includes('*')))throw Error('Unsupported media type in '+label);if(!Object.keys(content).length)throw Error('Empty content in '+label)}
 export async function loadArena(directory:string){
  const root=await realpath(resolve(directory));
  const safe=async(p:string)=>{if(typeof p!=='string'||isAbsolute(p))throw Error('Path outside arena');const x=resolve(root,p);const inside=(v:string)=>{const r=relative(root,v);return r!=='..'&&!r.startsWith('../')&&!r.startsWith('..\\')&&!isAbsolute(r)};if(!inside(x))throw Error('Path outside arena');const actual=await realpath(x);if(!inside(actual))throw Error('Path outside arena');return actual};
@@ -122,10 +123,12 @@ export function defaultResponse(operation:any):HandlerResponse{
  const key=Object.keys(responses).filter(k=>/^2\d\d$/.test(k)).sort()[0]??(responses['2XX']?'2XX':undefined)??Object.keys(responses).filter(k=>/^[2-5]\d\d$/.test(k)).sort()[0]??(responses.default?'default':undefined);
  if(!key)fail(501,'No supported default response');
  const status=key==='2XX'||key==='default'?200:Number(key),response=responses[key],media=preferredJsonMedia(response?.content),content=media?response.content[media]:undefined;
- if(!content||status===204||status===304||operation.method==='HEAD')return {status};
+ const headers:Record<string,string>={};
+ for(const [name,definition] of Object.entries<any>(response?.headers??{})){const value=definition.example??definition.schema?.example??definition.schema?.default;if(typeof value==='string'||typeof value==='number'||typeof value==='boolean')headers[name]=String(value)}
+ if(!content||status===204||status===205||status===304||operation.method==='HEAD')return {status,...(Object.keys(headers).length?{headers}:{})};
  const check=operation.responseChecks?.[key]?.[media!];
  const explicit=own(content,'example')?[content.example]:Object.values<any>(content.examples??{}).filter(v=>own(v,'value')).map(v=>v.value);
- for(const value of [...explicit,...candidates(content.schema)]){if(!check||check(value)){const encoded=JSON.stringify(value);if(encoded!==undefined&&Buffer.byteLength(encoded)<=1_000_000)return {status,body:clone(value),...(media==='application/json'?{}:{headers:{'content-type':media}})}}}
+ for(const value of [...explicit,...(isBinaryMedia(media!)?[]:candidates(content.schema))]){if(isTextMedia(media!)&&typeof value!=='string')continue;if(isBinaryMedia(media!)){try{if(!decodeBinary(value).length)continue}catch{continue}}if(!check||check(value)){const encoded=JSON.stringify(value);if(encoded!==undefined&&Buffer.byteLength(encoded)<=1_000_000){if(media!=='application/json')headers['content-type']=media!;return {status,body:clone(value),...(Object.keys(headers).length?{headers}:{})}}}}
  fail(501,'Cannot generate a valid default response for '+operation.id);
 }
 
