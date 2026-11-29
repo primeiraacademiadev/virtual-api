@@ -14,10 +14,10 @@ Public API: POST /virtual-hosts/:id/explore with clientId, operationId, optional
 
 ## Browser acceptance
 
-CI installs pinned Playwright 1.51.1 and Chromium in a separate browser job. Run locally after npm ci and npm run build:
+CI uses Ubuntu 24.04 for the browser job and installs pinned Playwright 1.56.0 and Chromium in a separate browser job. Run locally after npm ci and npm run build:
 
 ```sh
-npm install --no-save --package-lock=false playwright@1.51.1
+npm install --no-save --package-lock=false playwright@1.56.0
 npx playwright install chromium
 node --experimental-strip-types --test browser-tests/*.test.mjs
 ```
