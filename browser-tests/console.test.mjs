@@ -9,19 +9,20 @@ test('console sessions isolate hosts, explorer writes and expiry never fall back
  try{
  const a=await request('/virtual-hosts','POST',{name:'Host A',ttlSeconds:120}),b=await request('/virtual-hosts','POST',{name:'Host B',ttlSeconds:120});
  const context=await browser.newContext(),p=await context.newPage(),q=await context.newPage();
+ const selectHost=async(page,id)=>{await page.getByLabel('Context').selectOption(id);await page.waitForFunction(({id})=>{const s=document.querySelector('[data-testid="context-status"]');return s?.dataset.host===id&&s?.dataset.state===(id?'associated':'global')&&document.querySelector('select[aria-label="Context"]')?.value===id},{id});return page.getByTestId('context-status').getAttribute('data-client')};
  await Promise.all([p.goto(base),q.goto(base)]);
  await p.getByRole('option',{name:/Host A/}).waitFor({state:'attached'});await q.getByRole('option',{name:/Host B/}).waitFor({state:'attached'});
- await Promise.all([p.getByLabel('Context').selectOption(a.id),q.getByLabel('Context').selectOption(b.id)]);
- await Promise.all([p.getByText('Console client associated',{exact:false}).waitFor(),q.getByText('Console client associated',{exact:false}).waitFor()]);
- const ha=await request('/virtual-hosts/'+a.id),hb=await request('/virtual-hosts/'+b.id);assert.equal(ha.clients.length,1);assert.equal(hb.clients.length,1);assert.notEqual(ha.clients[0],hb.clients[0]);
+ const [clientA,clientB]=await Promise.all([selectHost(p,a.id),selectHost(q,b.id)]);
+ assert.notEqual(clientA,clientB);
+ const ha=await request('/virtual-hosts/'+a.id),hb=await request('/virtual-hosts/'+b.id);assert.deepEqual(ha.clients,[clientA],'Host A association');assert.deepEqual(hb.clients,[clientB],'Host B association');
  await p.getByLabel('Operation').selectOption('createItem');await p.getByLabel('Body (JSON, blank for none)').fill('{"name":"only A"}');await p.getByRole('button',{name:'Execute request'}).click();await p.getByRole('heading',{name:'HTTP 201'}).waitFor();
  assert.equal((await request('/virtual-hosts/'+a.id+'/database/items')).length,1);assert.deepEqual(await request('/virtual-hosts/'+b.id+'/database/items'),[]);assert.deepEqual(await request('/virtual-hosts/default/database/items'),[]);
  await p.getByRole('button',{name:'Statistics',exact:true}).click();await p.getByText('Requests by endpoint').waitFor();await p.getByRole('button',{name:'Logs',exact:true}).click();await p.getByText('REQUEST_FINISHED',{exact:false}).first().waitFor();
- await p.getByLabel('Context').selectOption(b.id);await p.getByText('Console client associated',{exact:false}).waitFor();assert.deepEqual((await request('/virtual-hosts/'+a.id)).clients,[]);
+ await selectHost(p,b.id);assert.deepEqual((await request('/virtual-hosts/'+a.id)).clients,[]);assert.deepEqual(new Set((await request('/virtual-hosts/'+b.id)).clients),new Set([clientA,clientB]));
  runtime.hosts.get(b.id).expiresAt=Date.now()-1;
  await p.getByText('Selected host expired or was removed.',{exact:false}).waitFor();await q.getByText('Selected host expired or was removed.',{exact:false}).waitFor();
- await p.getByLabel('Context').selectOption('default');await p.getByText('Console client associated',{exact:false}).waitFor();
- await p.getByLabel('Context').selectOption('');await p.getByRole('heading',{name:'Virtual hosts'}).waitFor();assert.deepEqual((await request('/virtual-hosts/default')).clients,[]);
+ await selectHost(p,'default');assert.deepEqual((await request('/virtual-hosts/default')).clients,[clientA]);
+ await selectHost(p,'');await p.getByRole('heading',{name:'Virtual hosts'}).waitFor();assert.deepEqual((await request('/virtual-hosts/default')).clients,[]);
  await context.close();
  }finally{await browser.close();await runtime.close()}
 });
