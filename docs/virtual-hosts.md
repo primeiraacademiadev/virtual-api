@@ -29,3 +29,7 @@ Limits: 100 hosts including Default, 10000 active client associations, client ID
 ## Verification
 
 tests/hosts.test.ts tests routing, explicit default association, detach/reassociation, bounded tombstones, independent seeds, reset invalidation, concurrent HTTP calls, cumulative TTL extension, and expiry cleanup of interceptions and hooks.
+
+## Hook scope
+
+Hooks are exclusive to their registered host. Omission means Default Host, not all hosts. New hosts do not inherit hooks. See [Hooks](hooks.md).
