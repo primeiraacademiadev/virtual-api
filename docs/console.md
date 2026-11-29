@@ -23,3 +23,5 @@ node --experimental-strip-types --test browser-tests/*.test.mjs
 ```
 
 Tests exercise two independent tabs, host associations, isolated Explorer mutations, logs/statistics, reassociation and expiry without fallback. Browser automation verifies functionality, not pixel-level visual acceptance. No new authentication model is introduced; trusted test networks only.
+
+For local Windows debugging using installed Chrome without downloading Chromium, set BROWSER_CHANNEL=chrome (CMD: set BROWSER_CHANNEL=chrome). Set BROWSER_HEADED=1 to show the browser; headless is the default. CI uses the bundled Chromium. Clear PWDEBUG for unattended execution.
