@@ -2,7 +2,7 @@ import {fail} from './state.ts';
 export const isTextMedia=(media:string)=>/^text\/[a-z0-9!#$%&'^_`|~.+-]+$/.test(media);
 export const isBinaryMedia=(media:string)=>media==='application/pdf'||media==='application/octet-stream';
 export function decodeBinary(value:unknown):Buffer{
- if(typeof value!=='string'||value.length%4!==0||!/^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/.test(value))fail(500,'Invalid Base64 response body');
+ if(typeof value!=='string'||value.length%4!==0)fail(500,'Invalid Base64 response body');
  const decoded=Buffer.from(value,'base64');
  if(decoded.toString('base64')!==value)fail(500,'Invalid Base64 response body');
  return decoded;
