@@ -61,3 +61,5 @@ See [Hooks and fault injection](docs/hooks.md) for host isolation, selectors, pr
 See [Interactive interception](docs/interceptions.md) for manual response control and negative testing.
 
 See [Statistics and monitoring](docs/statistics.md) for aggregate counters, filtering and cardinality limits.
+
+See [Console](docs/console.md) for host contexts, API Explorer and browser tests.
