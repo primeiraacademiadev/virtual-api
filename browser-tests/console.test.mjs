@@ -1,6 +1,7 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {chromium} from 'playwright';
+import {mkdir} from 'node:fs/promises';
 import {createRuntime} from '../packages/engine/src/server.ts';
 test('console sessions isolate hosts, explorer writes and expiry never fall back',async()=>{
  const runtime=await createRuntime('arenas/example'),ports=await runtime.start(),base='http://127.0.0.1:'+ports.managementPort;
@@ -9,10 +10,37 @@ test('console sessions isolate hosts, explorer writes and expiry never fall back
  try{
  const a=await request('/virtual-hosts','POST',{name:'Host A',ttlSeconds:120}),b=await request('/virtual-hosts','POST',{name:'Host B',ttlSeconds:120});
  const context=await browser.newContext(),p=await context.newPage(),q=await context.newPage();
- const selectHost=async(page,id)=>{await page.getByLabel('Context').selectOption(id);await page.waitForFunction(({id})=>{const s=document.querySelector('[data-testid="context-status"]');return s?.dataset.host===id&&s?.dataset.state===(id?'associated':'global')&&document.querySelector('select[aria-label="Context"]')?.value===id},{id});return page.getByTestId('context-status').getAttribute('data-client')};
+ for(const [label,page] of [['A',p],['B',q]]){
+  page.on('pageerror',e=>console.error(label,'pageerror',e.message));
+  page.on('console',msg=>{if(msg.type()==='error')console.error(label,'console',msg.text())});
+  page.on('requestfailed',req=>console.error(label,'requestfailed',req.method(),req.url(),req.failure()));
+  page.on('response',async res=>{if(res.request().method()!=='GET'||res.status()>=400)console.log(label,res.request().method(),new URL(res.url()).pathname,res.status(),res.status()>=400?await res.text().catch(()=> ''):'')});
+ }
+ const selectHost=async(page,id)=>{
+  // Drive each tab in the foreground, but keep both sessions alive throughout.
+  await page.bringToFront();
+  const select=page.getByLabel('Context',{exact:true}),state=page.getByTestId('context-status');
+  const client=await state.getAttribute('data-client');
+  const previous=await state.getAttribute('data-host');
+  const expectedPath='/virtual-hosts/'+encodeURIComponent(id||previous)+'/clients'+(id?'':'/'+encodeURIComponent(client));
+  const response=page.waitForResponse(res=>new URL(res.url()).pathname===expectedPath&&res.request().method()===(id?'POST':'DELETE'),{timeout:10000});
+  try{
+   await select.selectOption({value:id});
+   const res=await response;assert.equal(res.status(),204,'Association response: '+await res.text());
+   await page.waitForFunction(({id})=>{const s=document.querySelector('[data-testid="context-status"]');return s?.dataset.host===id&&s?.dataset.state===(id?'associated':'global')&&document.querySelector('select[aria-label="Context"]')?.value===id},{id},{polling:100,timeout:10000});
+   return client;
+  }catch(e){
+   await response.catch(()=>{});
+   console.error('Context failure',{expected:id,previous,client,actual:await state.getAttribute('data-host').catch(()=>null),state:await state.getAttribute('data-state').catch(()=>null),selected:await select.inputValue().catch(()=>null),alerts:await page.getByRole('alert').allTextContents(),hosts:await request('/virtual-hosts')});
+   await mkdir('browser-artifacts',{recursive:true});
+   await page.screenshot({path:'browser-artifacts/context-failure.png',fullPage:true}).catch(()=>{});
+   throw e;
+  }
+ };
  await Promise.all([p.goto(base),q.goto(base)]);
  await p.getByRole('option',{name:/Host A/}).waitFor({state:'attached'});await q.getByRole('option',{name:/Host B/}).waitFor({state:'attached'});
- const [clientA,clientB]=await Promise.all([selectHost(p,a.id),selectHost(q,b.id)]);
+ const clientA=await selectHost(p,a.id),clientB=await selectHost(q,b.id);
+ await p.bringToFront();
  assert.notEqual(clientA,clientB);
  const ha=await request('/virtual-hosts/'+a.id),hb=await request('/virtual-hosts/'+b.id);assert.deepEqual(ha.clients,[clientA],'Host A association');assert.deepEqual(hb.clients,[clientB],'Host B association');
  await p.getByLabel('Operation').selectOption('createItem');await p.getByLabel('Body (JSON, blank for none)').fill('{"name":"only A"}');await p.getByRole('button',{name:'Execute request'}).click();await p.getByRole('heading',{name:'HTTP 201'}).waitFor();
