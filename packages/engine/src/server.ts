@@ -23,7 +23,7 @@ export async function createRuntime(directory:string){
  const logs=new Journal(envNumber('LOG_BYTES',2_000_000),runId,'logId'),transactions=new Journal(envNumber('TRANSACTION_BYTES',5_000_000),runId);
  const log=(event:string,details:Row={})=>logs.add({level:'INFO',component:event.split('_')[0].toLowerCase(),event,...details});
  const controls=new Controls(log),stats=new Statistics(),active=new Map<string,{host:string,controller:AbortController}>();
- const hosts=new Hosts(arena.seed,log,envNumber('HOST_TTL_SECONDS',3600),id=>{controls.clearHost(id);for(const x of active.values())if(x.host===id)x.controller.abort()},envNumber('CLIENT_TOMBSTONE_TTL_SECONDS',3600),envNumber('CLIENT_TOMBSTONE_CAPACITY',10000));
+ const hosts=new Hosts(arena.seed,log,envNumber('HOST_TTL_SECONDS',3600),id=>{controls.clearHost(id);for(const x of active.values())if(x.host===id)x.controller.abort()},envNumber('CLIENT_TOMBSTONE_TTL_SECONDS',3600),envNumber('CLIENT_TOMBSTONE_CAPACITY',10000),envNumber('DATABASE_BYTES',5_000_000));
  const sweep=setInterval(()=>hosts.sweep(),250);sweep.unref();
  for(const rule of arena.manifest.hooks??[])controls.add(rule);
  log('ENGINE_STARTED',{arena:arena.manifest.name??'arena',endpoints:arena.operations.length});
@@ -91,12 +91,20 @@ export async function createRuntime(directory:string){
      if(method==='DELETE'&&p[3]){hosts.detach(h.id,p[3]);return send(res,204)}
     }
     if(p[2]==='database'){
-     if(!p[3]&&method==='GET')return send(res,200,h.db.names());
-     const q=filters(url);const input=['POST','PATCH'].includes(method??'')?await body(req):undefined;const c=hosts.get(h.id).db.observed((event,details)=>log(event,{...details,virtualHost:h.id,source:'management'})).collection(p[3]);
-     if(method==='GET')return send(res,200,p[4]==='count'?{count:c.count(q)}:p[4]==='one'?c.findOne(q):c.find(q));
-     if(method==='POST'){const row=c.insert(input);return send(res,201,row)}
-     if(method==='PATCH'){const b=input??{};const count=c.update(b.filter??{},b.patch??{});return send(res,200,{count})}
-     if(method==='DELETE'){const count=c.delete(q);return send(res,200,{count})}
+     const input=['POST','PATCH'].includes(method??'')?await body(req):undefined;
+     const current=hosts.get(h.id),db=current.db;
+     const observed=db.observed((event,details)=>log(event,{...details,virtualHost:h.id,source:'management'}),()=>hosts.assertCurrent(current,db));
+     if(!p[3]&&method==='GET')return send(res,200,observed.names());
+     if(!p[3]&&method==='POST'){if(input!==undefined)fail(400,'Database reset expects no body');observed.reset();return send(res,204)}
+     if(p[3]==='@info'&&!p[4]&&method==='GET')return send(res,200,observed.info());
+     if(!p[3]||p.length>5)fail(404,'Database endpoint not found');
+     let q:Row={};const raw=url.searchParams.get('filter');if(raw!==null){try{q=JSON.parse(raw)}catch{fail(400,'Invalid filter JSON')}}
+     const c=observed.collection(p[3]);
+     if(method==='GET'&&(!p[4]||p[4]==='count'||p[4]==='one'))return send(res,200,p[4]==='count'?{count:c.count(q)}:p[4]==='one'?c.findOne(q):c.find(q));
+     if(!p[4]&&method==='POST')return send(res,201,c.insert(input));
+     if(!p[4]&&method==='PATCH'){if(!input||typeof input!=='object'||Array.isArray(input)||!Object.hasOwn(input,'filter')||!Object.hasOwn(input,'patch'))fail(400,'Expected filter and patch');return send(res,200,{count:c.update(input.filter,input.patch)})}
+     if(!p[4]&&method==='DELETE')return send(res,200,{count:c.delete(q)});
+     fail(404,'Database endpoint not found');
     }
    }
    if(method==='GET'&&(url.pathname==='/'||url.pathname.startsWith('/assets/'))){const filename=url.pathname==='/'?'index.html':url.pathname.slice(1);if(!/^(index\.html|assets\/[\w.-]+)$/.test(filename))fail(404,'Not found');try{const data=await readFile(resolve('packages/console/dist',filename));res.setHeader('content-type',filename.endsWith('.js')?'text/javascript':filename.endsWith('.css')?'text/css':'text/html');return res.end(data)}catch{fail(404,'Console not built')}}
