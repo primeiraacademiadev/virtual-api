@@ -1,4 +1,4 @@
-import {createServer} from 'node:http';
+import {createServer,request as httpRequest,validateHeaderName,validateHeaderValue} from 'node:http';
 import type {IncomingMessage,ServerResponse} from 'node:http';
 import {randomUUID} from 'node:crypto';
 import {readFile} from 'node:fs/promises';
@@ -74,6 +74,29 @@ export async function createRuntime(directory:string){
    if(method==='GET'&&p[0]==='health')return send(res,200,{runId,status:'ok'});
    if(method==='GET'&&p[0]==='project')return send(res,200,{manifest:arena.manifest,runId,timeouts:{handlerTimeoutMs,interceptionTimeoutMs,consoleTimeoutMs}});
    if(method==='GET'&&p[0]==='endpoints')return send(res,200,endpoints());
+   // Public same-origin explorer gateway: only a loaded operation on the local simulation listener.
+   if(method==='POST'&&p[0]==='virtual-hosts'&&p[2]==='explore'&&p.length===3){
+    const input=await body(req,requestBodyBytes);const h=hosts.get(p[1]);
+    if(!input||typeof input!=='object'||Array.isArray(input)||typeof input.clientId!=='string'||!h.clients.has(input.clientId))fail(409,'Console client is not associated with selected host');
+    const op=arena.operations.find(x=>x.id===input.operationId);if(!op)fail(404,'Operation not found');
+    const params=input.params??{},query=input.query??{},headers=input.headers??{};
+    for(const v of [params,query,headers])if(!v||typeof v!=='object'||Array.isArray(v))fail(400,'Expected parameter object');
+    const target=op.path.replace(/\{([^}]+)\}/g,(_,key)=>{if(!Object.hasOwn(params,key)||!['string','number','boolean'].includes(typeof params[key]))fail(400,'Missing path parameter '+key);const value=String(params[key]);if(!value||value==='.'||value==='..')fail(400,'Invalid path parameter');return encodeURIComponent(value)});
+    if(!target.startsWith('/')||target.startsWith('//')||!op.regex.test(target))fail(400,'Invalid operation path');
+    const qs=new URLSearchParams();for(const [key,value] of Object.entries(query)){if(!['string','number','boolean'].includes(typeof value))fail(400,'Expected scalar query parameter');qs.set(key,String(value))}
+    const forwarded:Record<string,string>={};for(const [key,value] of Object.entries(headers)){const name=key.toLowerCase();if(typeof value!=='string'||['host','virtual-client','connection','content-length','transfer-encoding','upgrade','expect','trailer','te'].includes(name)||Object.hasOwn(forwarded,name))fail(400,'Invalid explorer header');try{validateHeaderName(key);validateHeaderValue(key,value)}catch{fail(400,'Invalid explorer header')}forwarded[name]=value}
+    forwarded['virtual-client']=input.clientId;const payload=input.body===undefined?undefined:JSON.stringify(input.body);if(payload!==undefined){forwarded['content-type']??='application/json';forwarded['content-length']=String(Buffer.byteLength(payload))}
+    const address=api.address();if(!address||typeof address==='string')fail(503,'Simulation listener unavailable');
+    const result=await new Promise<Row>((ok,reject)=>{
+     let done=false;const finish=(result:Row)=>{if(done)return;done=true;clearTimeout(timer);res.off('close',cancel);ok(result)};
+     const outbound=httpRequest({hostname:address.address==='0.0.0.0'?'127.0.0.1':address.address==='::'?'::1':address.address,port:address.port,method:op.method,path:target+(qs.size?'?'+qs:''),headers:forwarded},incoming=>{
+      let bytes=0;const chunks:Buffer[]=[];incoming.on('data',chunk=>{bytes+=chunk.length;if(bytes<=requestBodyBytes)chunks.push(chunk)});incoming.on('end',()=>finish({status:incoming.statusCode,headers:incoming.headers,bodyText:Buffer.concat(chunks).toString(),truncated:bytes>requestBodyBytes}));incoming.on('aborted',()=>finish({status:null,transportError:'Response interrupted'}));incoming.on('error',()=>finish({status:null,transportError:'Response interrupted'}));
+     });
+     const cancel=()=>{outbound.destroy();finish({status:null,transportError:'Console disconnected'})};const timer=setTimeout(()=>{outbound.destroy();finish({status:null,transportError:'Explorer timeout'})},consoleTimeoutMs);
+     res.on('close',cancel);outbound.on('error',()=>finish({status:null,transportError:'Simulation connection closed'}));outbound.end(payload);
+    });
+    if(!res.destroyed)return send(res,200,result);return;
+   }
    if(method==='GET'&&p[0]==='functions')return send(res,200,endpoints().filter(e=>e.hasHandler));
    if(method==='GET'&&['logs','transactions','statistics','interceptions'].includes(p[0])){
     const filter=filters(url);let cursor=readNumber(url,'after',0,Number.MAX_SAFE_INTEGER);let previousRunId=url.searchParams.get('runId')??undefined;const lastEvent=req.headers['last-event-id'];if(typeof lastEvent==='string'&&p[1]==='stream'&&['logs','transactions'].includes(p[0])){const [previousRun,previousCursor]=lastEvent.split(':');if(/^\d+$/.test(previousCursor)&&Number.isSafeInteger(Number(previousCursor))){previousRunId=previousRun;cursor=Number(previousCursor);}}const limit=Math.max(1,readNumber(url,'limit',100,1000));const journal=p[0]==='logs'?logs:transactions;
