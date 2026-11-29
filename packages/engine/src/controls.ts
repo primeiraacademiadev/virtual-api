@@ -9,7 +9,7 @@ export class Controls {
     if(this.rules.size>=1000)fail(507,'Rule capacity exceeded');
     if(!['BEFORE','AFTER'].includes(rule.phase)||!['ERROR','DELAY','DROP','INTERCEPT','RESPONSE'].includes(rule.action?.type))fail(400,'Invalid rule');
     if(rule.remainingMatches!==undefined&&(!Number.isSafeInteger(rule.remainingMatches)||rule.remainingMatches<1))fail(400,'Invalid occurrence limit');
-    const a=rule.action;if(a.type==='ERROR'&&(!Number.isInteger(a.status)||a.status<400||a.status>599))fail(400,'Invalid error status');
+    if(rule.selectors!==undefined&&(!rule.selectors||typeof rule.selectors!=='object'||Array.isArray(rule.selectors)||Object.entries(rule.selectors).some(([k,v])=>!['headers','path','params','query','body'].includes(k)||!v||typeof v!=='object'||Array.isArray(v))))fail(400,'Invalid selectors');if(rule.priority!==undefined&&!Number.isSafeInteger(rule.priority))fail(400,'Invalid priority');if(Buffer.byteLength(JSON.stringify(rule))>64000)fail(413,'Rule too large');const a=rule.action;if(a.type==='RESPONSE'&&(!Number.isInteger(a.status)||a.status<200||a.status>599))fail(400,'Invalid response status');if(a.type==='ERROR'&&(!Number.isInteger(a.status)||a.status<400||a.status>599))fail(400,'Invalid error status');
     if(a.type==='DELAY'&&(!Number.isInteger(a.delayMs)||a.delayMs<0||a.delayMs>60000))fail(400,'Invalid delay');
     if(a.type==='INTERCEPT'&&a.timeoutMs!==undefined&&(!Number.isInteger(a.timeoutMs)||a.timeoutMs<1||a.timeoutMs>60000))fail(400,'Invalid timeout');
     const id=randomUUID();const item={...clone(rule),id};this.rules.set(id,item);this.log('HOOK_REGISTERED',{hookId:id,virtualHost:item.virtualHost});return item;
