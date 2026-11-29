@@ -13,7 +13,7 @@ try{
  writeFileSync(join(temp,'package.json'),JSON.stringify({name:'external-arena',private:true,type:'module'}));
  run(npm,['install','--offline','--ignore-scripts','--no-audit','--no-fund',join(temp,packed.filename)]);
  const manifest=JSON.parse(readFileSync(join(temp,'node_modules/@virtual-api/arena-sdk/package.json'),'utf8'));
- assert.equal(manifest.license,'MIT');assert.equal(manifest.version,'0.1.0');
+ assert.equal(manifest.license,'MIT');assert.equal(manifest.version,JSON.parse(readFileSync(join(root,'package.json'),'utf8')).version);
  mkdirSync(join(temp,'src'));
  writeFileSync(join(temp,'src/create.mts'),`import type {Handler,ArenaManifest} from '@virtual-api/arena-sdk';
  const config:ArenaManifest={name:'External',version:'1',openapi:'openapi.yaml',bindings:{create:'functions/create.mjs'}};
