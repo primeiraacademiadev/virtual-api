@@ -30,3 +30,7 @@ Client disconnect or host reset/removal cancels active requests; host TTL remain
 ## Tests
 
 tests/handler.test.ts covers async context/CRUD, late mutation rejection, timeout, cancellation, exceptions, response validation, default interception budget and HTTP behavior with independent BEFORE interception and handler budgets.
+
+## Non-JSON responses
+
+Return a string body with a text Content-Type for plain text or HTML. For application/pdf or application/octet-stream, return a canonical Base64 string as body; the engine decodes it at the HTTP boundary. The same JSON-compatible representation is used in hooks and interception resolutions. To return a redirect, set status 302 and headers.Location; omit body when unnecessary. No SDK type change is required for handler bodies.

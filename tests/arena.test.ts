@@ -31,7 +31,7 @@ test('unsupported contracts, external refs and ambiguous routes are rejected',as
  await fixture(contract({'/x':{get:op({$ref:'https://example.invalid/schema.json'})}}),async dir=>{await assert.rejects(loadArena(dir),/External references/)});
  const param=(name:string)=>({name,in:'path',required:true,schema:{type:'string'}});
  await fixture(contract({'/x/{a}/y':{get:{...op({type:'string'}),parameters:[param('a')]}},'/x/z/{b}':{get:{...op({type:'string'}),parameters:[param('b')]}}}),async dir=>{await assert.rejects(loadArena(dir),/Ambiguous routes/)});
- await fixture(contract({'/x':{get:{responses:{'200':{description:'Text',content:{'text/plain':{schema:{type:'string'}}}}}}}}),async dir=>{await assert.rejects(loadArena(dir),/Unsupported media type/)});
+ await fixture(contract({'/x':{get:{responses:{'200':{description:'Unsupported',content:{'image/png':{schema:{type:'string'}}}}}}}}),async dir=>{await assert.rejects(loadArena(dir),/Unsupported media type/)});
 });
 test('HTTP scalar parameters are accepted as strings but JSON types remain strict',async()=>{
  const p={...op({type:'string'}),parameters:[{name:'id',in:'path',required:true,schema:{type:'integer',minimum:1}},{name:'flag',in:'query',required:true,schema:{type:'boolean'}},{name:'X-Count',in:'header',required:true,schema:{type:'integer'}}],requestBody:{required:true,content:{'application/json':{schema:{type:'object',required:['count'],properties:{count:{type:'integer'}}}}}}};
@@ -98,4 +98,34 @@ test('structured media suffix requires concrete valid token',async()=>{
  const {isJsonMedia}=await import('../packages/engine/src/arena.ts');
  for(const m of ['application/vnd.api+json','application/problem+json','application/x-custom$test+json'])assert.equal(isJsonMedia(m),true);
  for(const m of ['application/+json','application/foo bar+json','application/*+json','text/foo+json'])assert.equal(isJsonMedia(m),false);
+});
+
+test('HTML, redirect header examples and binary response bytes',async()=>{
+ const pdf=Buffer.from('%PDF-1.4\nsynthetic\n%%EOF','utf8');
+ const doc=contract({
+ '/login':{get:{responses:{'200':{description:'Login',content:{'text/html':{schema:{type:'string'},example:'<html>login</html>'}}}}}},
+ '/redirect':{get:{responses:{'302':{description:'Redirect',headers:{Location:{schema:{type:'string'},example:'/login'}}}}}},
+ '/pdf':{get:{responses:{'200':{description:'PDF',content:{'application/pdf':{schema:{type:'string',format:'binary'},example:pdf.toString('base64')}}}}}},
+ '/unconfigured':{get:{responses:{'200':{description:'Binary',content:{'application/octet-stream':{schema:{type:'string',format:'binary'}}}}}}}
+ });
+ await fixture(doc,async dir=>{
+  const runtime=await createRuntime(dir),ports=await runtime.start();
+  try{
+   const api='http://127.0.0.1:'+ports.apiPort,mgmt='http://127.0.0.1:'+ports.managementPort;
+   const login=await fetch(api+'/login');assert.equal(login.headers.get('content-type'),'text/html');assert.match(login.headers.get('content-security-policy')??'',/sandbox/);assert.equal(login.headers.get('x-content-type-options'),'nosniff');assert.equal(await login.text(),'<html>login</html>');
+   const redirect=await fetch(api+'/redirect',{redirect:'manual'});assert.equal(redirect.status,302);assert.equal(redirect.headers.get('location'),'/login');assert.equal(await redirect.text(),'');
+   const response=await fetch(api+'/pdf');assert.equal(response.headers.get('content-type'),'application/pdf');assert.deepEqual(Buffer.from(await response.arrayBuffer()),pdf);
+   assert.equal((await fetch(api+'/unconfigured')).status,501);
+   const clientId='binary-explorer';assert.equal((await fetch(mgmt+'/virtual-hosts/default/clients',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({clientId})})).status,204);
+   const e=await fetch(mgmt+'/virtual-hosts/default/explore',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({clientId,operationId:'GET /pdf'})});
+   const result:any=await e.json();assert.equal(result.status,200);assert.equal(result.bodyBase64,pdf.toString('base64'));assert.equal(result.bodyText,'');
+  }finally{await runtime.close()}
+ });
+});
+test('response transport validates binary representation and enforces decoded limit',async()=>{
+ const {responsePayload}=await import('../packages/engine/src/representation.ts');
+ assert.deepEqual(responsePayload('application/pdf','AAEC',3),Buffer.from([0,1,2]));
+ assert.throws(()=>responsePayload('application/pdf','AAEC',2),/Response too large/);
+ assert.throws(()=>responsePayload('application/pdf','bad!',100),/Invalid Base64/);
+ assert.throws(()=>responsePayload('text/html',{value:'x'},100),/Text response must be a string/);
 });

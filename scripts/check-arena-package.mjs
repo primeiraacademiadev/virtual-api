@@ -9,7 +9,7 @@ const npm=process.platform==='win32'?'npm.cmd':'npm';
 const run=(command,args,cwd=temp)=>execFileSync(command,args,{cwd,encoding:'utf8',stdio:['ignore','pipe','inherit'],shell:process.platform==='win32'});
 try{
  const [packed]=JSON.parse(run(npm,['pack','--json','--pack-destination',temp,'--workspace','@virtual-api/arena-sdk'],root));
- assert.deepEqual(packed.files.map(f=>f.path).sort(),['LICENSE','README.md','dist/index.d.ts','dist/index.js','package.json'].sort());
+ assert.deepEqual(packed.files.map(f=>f.path).sort((a,b)=>a.localeCompare(b,'en')),['LICENSE','README.md','dist/index.d.ts','dist/index.js','package.json'].sort((a,b)=>a.localeCompare(b,'en')));
  writeFileSync(join(temp,'package.json'),JSON.stringify({name:'external-arena',private:true,type:'module'}));
  run(npm,['install','--offline','--ignore-scripts','--no-audit','--no-fund',join(temp,packed.filename)]);
  const manifest=JSON.parse(readFileSync(join(temp,'node_modules/@virtual-api/arena-sdk/package.json'),'utf8'));

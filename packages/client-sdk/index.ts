@@ -18,7 +18,7 @@ export interface Counters {requests:number;pending:number;completed:number;total
 export type StatisticsFilter=Partial<Pick<Correlation,'virtualHost'|'virtualClient'|'testUuid'|'operationId'>>;
 export interface Statistics extends Counters {runId:string;exact:boolean;overflow:number;overflowTotals:Counters;maxGroups:number;retainedGroups:number;groups:(Counters&StatisticsFilter)[];endpoints:(Counters&{operationId:string|null})[]}
 export interface ExplorerRequest {clientId:string;operationId:string;params?:Record<string,string|number|boolean>;query?:Record<string,string|number|boolean>;headers?:Record<string,string>;body?:Json}
-export type ExplorerResult={status:number;headers:Filter;bodyText:string;truncated:boolean}|{status:null;transportError:string};
+export type ExplorerResult={status:number;headers:Filter;bodyText:string;bodyBase64?:string;truncated:boolean}|{status:null;transportError:string};
 export interface EventResources {logs:Page<LogEntry>;transactions:Page<Transaction>;statistics:Statistics;interceptions:Interception[]}
 export interface StreamOptions {after?:number;runId?:string;limit?:number;signal?:AbortSignal;reconnect?:boolean;retryMs?:number}
 export class ManagementError extends Error {

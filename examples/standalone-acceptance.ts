@@ -23,8 +23,8 @@ async function scenario(name:string){
  }finally{await sdk.removeHost(host.id)}
 }
 const ready=await sdk.health();assert.equal(ready.status,'ok');
-const before=(await sdk.hosts()).map(h=>h.id).sort();
+const before=(await sdk.hosts()).map(h=>h.id).sort((a,b)=>a.localeCompare(b,'en'));
 const results=await Promise.allSettled([scenario('synthetic-a'),scenario('synthetic-b')]);
-assert.deepEqual((await sdk.hosts()).map(h=>h.id).sort(),before);
+assert.deepEqual((await sdk.hosts()).map(h=>h.id).sort((a,b)=>a.localeCompare(b,'en')),before);
 for(const result of results){if(result.status==='rejected')throw result.reason;assert.equal((await fetch(api+'/items',{headers:{'virtual-client':result.value},signal:AbortSignal.timeout(10000)})).status,410)}
 console.log('Standalone acceptance passed: parallel isolation, injected failure, journal, statistics and teardown.');
