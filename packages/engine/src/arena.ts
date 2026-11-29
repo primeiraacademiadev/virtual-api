@@ -35,9 +35,10 @@ function pathParts(path:string){if(!path.startsWith('/')||path.includes('?')||pa
 const variable=(segment:string)=>/^\{[^{}\/]+\}$/.test(segment);
 function overlap(a:string[],b:string[]){return a.length===b.length&&a.every((x,i)=>variable(x)||variable(b[i])||x===b[i])}
 export const mediaType=(value:unknown)=>String(value??'').split(';')[0].trim().toLowerCase();
-export const isJsonMedia=(value:string)=>value==='application/json'||/^application\/[a-z0-9!#function inspectMedia(content:any,label:string)^_.+-]+\+json$/.test(value);
+export const isJsonMedia=(value:string)=>value==='application/json'||/^application\/[a-z0-9!#$%&'^_`|~.+-]+\+json$/.test(value);
 export function preferredJsonMedia(content:any):string|undefined{const keys=Object.keys(content??{});return keys.includes('application/json')?'application/json':keys[0]}
-function inspectMedia(content:any,label:string){if(!content)return;if(!object(content)||Object.keys(content).some(k=>!isJsonMedia(k)||k.includes('*')))throw Error('Unsupported media type in '+label);if(!Object.keys(content).length)throw Error('Empty content in '+label)}
+export const FORM_MEDIA='application/x-www-form-urlencoded';
+function inspectMedia(content:any,label:string,request=false){if(!content)return;if(!object(content)||Object.keys(content).some(k=>(!isJsonMedia(k)&&!(request&&k===FORM_MEDIA))||k.includes('*')))throw Error('Unsupported media type in '+label);if(!Object.keys(content).length)throw Error('Empty content in '+label)}
 export async function loadArena(directory:string){
  const root=await realpath(resolve(directory));
  const safe=async(p:string)=>{if(typeof p!=='string'||isAbsolute(p))throw Error('Path outside arena');const x=resolve(root,p);const inside=(v:string)=>{const r=relative(root,v);return r!=='..'&&!r.startsWith('../')&&!r.startsWith('..\\')&&!isAbsolute(r)};if(!inside(x))throw Error('Path outside arena');const actual=await realpath(x);if(!inside(actual))throw Error('Path outside arena');return actual};
@@ -72,10 +73,10 @@ export async function loadArena(directory:string){
     if(p.in==='path'&&(!names.includes(p.name)||!p.required))throw Error('Invalid path parameter '+p.name);
    }
    if(names.some(n=>!parameters.some(p=>p.in==='path'&&p.name===n)))throw Error('Missing path parameter definition '+path);
-   if(op.requestBody)inspectMedia(op.requestBody.content,'request '+id);
+   if(op.requestBody)inspectMedia(op.requestBody.content,'request '+id,true);
    for(const [key,r] of Object.entries<any>(op.responses??{})){if(key==='default'||/^[1-5](\d\d|XX)$/.test(key))inspectMedia(r.content,'response '+id+' '+key)}
    const validators=parameters.map(p=>({p,check:paramsAjv.compile(schema(p.schema))}));
-   const compileMedia=(content:any)=>Object.fromEntries(Object.entries<any>(content??{}).map(([media,entry])=>[media,entry.schema?strict.compile(schema(entry.schema)):null]));
+   const compileMedia=(content:any)=>Object.fromEntries(Object.entries<any>(content??{}).map(([media,entry])=>[media,entry.schema?(media===FORM_MEDIA?paramsAjv:strict).compile(schema(entry.schema)):null]));
    const bodyChecks=compileMedia(op.requestBody?.content);
    const responseChecks=Object.fromEntries(Object.entries<any>(op.responses??{}).filter(([k])=>!k.startsWith('x-')).map(([k,r])=>[k,compileMedia(r.content)]));
    let handler:Handler|undefined;const routeKey=method.toUpperCase()+' '+path;const direct=manifest.bindings?.[id],route=manifest.bindings?.[routeKey];if(id!==routeKey&&direct&&route)throw Error('Duplicate handler binding '+id);const file=direct??route;
