@@ -20,6 +20,7 @@ All values are read at engine startup from environment variables. Numeric settin
 | HANDLER_TIMEOUT_MS | 30000 | Handler protection timeout |
 | INTERCEPTION_TIMEOUT_MS | 300000 | Default interactive interception timeout |
 | INTERCEPTION_CAPACITY | 100 | Maximum pending interactive interceptions across the engine |
+| STATISTICS_GROUP_CAPACITY | 10000 | Maximum retained dimensional statistics groups |
 | CONSOLE_TIMEOUT_MS | 360000 | Console HTTP fetch timeout |
 | HOOK_CAPACITY | 1000 | Maximum active hooks across the engine |
 | HOOK_RULE_BYTES | 64000 | Maximum serialized registered hook size |
