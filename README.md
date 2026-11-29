@@ -51,3 +51,5 @@ Explicit client association is mandatory when a virtual-client header is supplie
 See [Host-scoped JSON database](docs/database.md) for configuration, CRUD, filters, reset semantics and management API.
 
 See [JavaScript operation handlers](docs/handlers.md) for context, response validation and independent timeout configuration.
+
+See [Transaction journal](docs/transactions.md) for outcomes, retention, truncation and correlation.
