@@ -16,7 +16,7 @@ try{
  writeFileSync(join(temp,'package.json'),JSON.stringify({name:'external-consumer',private:true,type:'module'}));
  run(npm,['install','--ignore-scripts','--no-audit','--no-fund','--offline',join(temp,packed.filename)]);
  const manifest=JSON.parse(readFileSync(join(temp,'node_modules/@virtual-api/client-sdk/package.json'),'utf8'));
- assert.equal(manifest.license,'MIT');assert.equal(manifest.version,'0.1.0');
+ assert.equal(manifest.license,'MIT');assert.equal(manifest.version,JSON.parse(readFileSync(join(root,'package.json'),'utf8')).version);
  writeFileSync(join(temp,'consumer.ts'),"import {VirtualApiClient,type Host,type Statistics} from '@virtual-api/client-sdk';\nconst sdk=new VirtualApiClient('http://localhost');\nconst hosts:Promise<Host[]>=sdk.hosts();\nconst stats:Promise<Statistics>=sdk.statistics();\nvoid hosts;void stats;\n");
  run(process.execPath,[resolve(root,'node_modules/typescript/bin/tsc'),'--noEmit','--strict','--target','ES2023','--module','NodeNext','--lib','ES2023,DOM','consumer.ts']);
  // A separate process imports compiled JS from node_modules without strip-types.
