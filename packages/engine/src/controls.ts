@@ -23,15 +23,15 @@ export class Controls {
     const r=candidates[0];if(r){if(r.remainingMatches!==undefined&&--r.remainingMatches===0)this.rules.delete(r.id);this.log('HOOK_MATCHED',{...ctx.meta,hookId:r.id});return r}return null
   }
   async apply(phase:string,ctx:Row,response:Row|undefined,signal:AbortSignal):Promise<Row>{
-    const r=this.select(phase,ctx);if(!r)return {type:'CONTINUE'};ctx.applied.push(r.id);const a=r.action;
-    if(signal.aborted)return {type:'DROP'};
-    if(a.type==='DELAY'){await new Promise<void>(resolve=>{const done=()=>{clearTimeout(timer);signal.removeEventListener('abort',done);resolve()};const timer=setTimeout(done,a.delayMs);signal.addEventListener('abort',done,{once:true})});return {type:signal.aborted?'DROP':'CONTINUE'}}
-    if(a.type==='ERROR'||a.type==='RESPONSE')return {type:'RESPONSE',status:a.status,headers:a.headers,body:a.body};
-    if(a.type==='DROP')return a;
+    const r=this.select(phase,ctx);if(!r)return {type:'CONTINUE'};ctx.applied.push(r.id);const a=r.action;const decision:Row={hookId:r.id,phase,action:a.type};ctx.hookDecisions?.push(decision);const finish=(result:Row)=>{decision.result=result.type;if(result.status!==undefined)decision.status=result.status;if(result.reason)decision.reason=result.reason;return result};
+    if(signal.aborted)return finish({type:'DROP',reason:'CANCELLED'});
+    if(a.type==='DELAY'){await new Promise<void>(resolve=>{const done=()=>{clearTimeout(timer);signal.removeEventListener('abort',done);resolve()};const timer=setTimeout(done,a.delayMs);signal.addEventListener('abort',done,{once:true})});return finish({type:signal.aborted?'DROP':'CONTINUE'})}
+    if(a.type==='ERROR'||a.type==='RESPONSE')return finish({type:'RESPONSE',status:a.status,headers:a.headers,body:a.body});
+    if(a.type==='DROP')return finish(a);
     if(this.pending.size>=100)fail(507,'Interception capacity exceeded');
-    const id=randomUUID();return new Promise(resolve=>{
-      const done=(x:Row)=>{if(!this.pending.delete(id))return;clearTimeout(timer);signal.removeEventListener('abort',abort);this.log('INTERCEPTION_RESOLVED',{...ctx.meta,interceptionId:id,result:x.type});resolve(x)};
-      const abort=()=>done({type:'DROP'});const timeout=a.timeoutMs??this.interceptionTimeoutMs;const timer=setTimeout(()=>done({type:'RESPONSE',status:504,body:{error:'Interception timeout'}}),timeout);
+    const id=randomUUID();decision.interceptionId=id;return new Promise(resolve=>{
+      const done=(x:Row)=>{if(!this.pending.delete(id))return;clearTimeout(timer);signal.removeEventListener('abort',abort);this.log('INTERCEPTION_RESOLVED',{...ctx.meta,interceptionId:id,result:x.type});resolve(finish(x))};
+      const abort=()=>done({type:'DROP'});const timeout=a.timeoutMs??this.interceptionTimeoutMs;const timer=setTimeout(()=>done({type:'RESPONSE',status:504,reason:'INTERCEPTION_TIMEOUT',body:{error:'Interception timeout'}}),timeout);
       this.pending.set(id,{data:{...ctx.meta,id,operationId:ctx.operationId,phase,request:ctx.request,response,expiresAt:Date.now()+timeout},finish:done});
       signal.addEventListener('abort',abort,{once:true});this.log('REQUEST_INTERCEPTED',{...ctx.meta,interceptionId:id});
     })
