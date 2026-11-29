@@ -5,13 +5,15 @@ import {mkdir} from 'node:fs/promises';
 import {createRuntime} from '../packages/engine/src/server.ts';
 test('console sessions isolate hosts, explorer writes and expiry never fall back',async()=>{
  const runtime=await createRuntime('arenas/example'),ports=await runtime.start(),base='http://127.0.0.1:'+ports.managementPort;
- const browser=await chromium.launch({headless:true});
+ let browser;
  const request=async(path,method='GET',data)=>{const r=await fetch(base+path,{method,headers:data===undefined?{}:{'content-type':'application/json'},body:data===undefined?undefined:JSON.stringify(data)});assert.ok(r.ok,await r.clone().text());return r.status===204?null:r.json()};
  try{
+ browser=await chromium.launch({headless:process.env.BROWSER_HEADED!=='1',...(process.env.BROWSER_CHANNEL?{channel:process.env.BROWSER_CHANNEL}:{})});
  const a=await request('/virtual-hosts','POST',{name:'Host A',ttlSeconds:120}),b=await request('/virtual-hosts','POST',{name:'Host B',ttlSeconds:120});
  const context=await browser.newContext(),p=await context.newPage(),q=await context.newPage();
  for(const [label,page] of [['A',p],['B',q]]){
-  page.on('pageerror',e=>console.error(label,'pageerror',e.message));
+  page.setDefaultTimeout(10000);
+  page.on('pageerror',e=>console.error(label,'pageerror',e.stack));
   page.on('console',msg=>{if(msg.type()==='error')console.error(label,'console',msg.text())});
   page.on('requestfailed',req=>console.error(label,'requestfailed',req.method(),req.url(),req.failure()));
   page.on('response',async res=>{if(res.request().method()!=='GET'||res.status()>=400)console.log(label,res.request().method(),new URL(res.url()).pathname,res.status(),res.status()>=400?await res.text().catch(()=> ''):'')});
@@ -26,12 +28,13 @@ test('console sessions isolate hosts, explorer writes and expiry never fall back
   const response=page.waitForResponse(res=>new URL(res.url()).pathname===expectedPath&&res.request().method()===(id?'POST':'DELETE'),{timeout:10000});
   try{
    await select.selectOption({value:id});
-   const res=await response;assert.equal(res.status(),204,'Association response: '+await res.text());
+   const res=await response;assert.equal(res.status(),204,res.status()===204?'':await res.text().catch(()=>''));
    await page.waitForFunction(({id})=>{const s=document.querySelector('[data-testid="context-status"]');return s?.dataset.host===id&&s?.dataset.state===(id?'associated':'global')&&document.querySelector('select[aria-label="Context"]')?.value===id},{id},{polling:100,timeout:10000});
    return client;
   }catch(e){
    await response.catch(()=>{});
-   console.error('Context failure',{expected:id,previous,client,actual:await state.getAttribute('data-host').catch(()=>null),state:await state.getAttribute('data-state').catch(()=>null),selected:await select.inputValue().catch(()=>null),alerts:await page.getByRole('alert').allTextContents(),hosts:await request('/virtual-hosts')});
+   const diagnostic=await page.evaluate(()=>{const s=document.querySelector('[data-testid="context-status"]');return {actual:s?.dataset.host,state:s?.dataset.state,selected:document.querySelector('select[aria-label="Context"]')?.value,alerts:[...document.querySelectorAll('[role="alert"]')].map(e=>e.textContent)}}).catch(()=>({pageUnavailable:true}));
+   console.error('Context failure',{expected:id,previous,client,...diagnostic,hosts:await request('/virtual-hosts')});
    await mkdir('browser-artifacts',{recursive:true});
    await page.screenshot({path:'browser-artifacts/context-failure.png',fullPage:true}).catch(()=>{});
    throw e;
@@ -52,5 +55,5 @@ test('console sessions isolate hosts, explorer writes and expiry never fall back
  await selectHost(p,'default');assert.deepEqual((await request('/virtual-hosts/default')).clients,[clientA]);
  await selectHost(p,'');await p.getByRole('heading',{name:'Virtual hosts'}).waitFor();assert.deepEqual((await request('/virtual-hosts/default')).clients,[]);
  await context.close();
- }finally{await browser.close();await runtime.close()}
+ }finally{try{await browser?.close()}finally{await runtime.close()}}
 });
