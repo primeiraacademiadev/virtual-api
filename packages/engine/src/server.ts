@@ -7,6 +7,8 @@ import {pathToFileURL} from 'node:url';
 import {loadArena,validate,defaultResponse} from './arena.ts';
 import {Journal,Hosts,HttpError,fail,matches} from './state.ts';
 import type {Row} from './state.ts';
+import {boundedTransaction} from './transaction.ts';
+import type {Outcome} from './transaction.ts';
 import {runHandler} from './handler.ts';
 import {Controls,Statistics} from './controls.ts';
 
@@ -15,48 +17,52 @@ async function body(req:IncomingMessage){let size=0;const chunks:Buffer[]=[];for
 function send(res:ServerResponse,status:number,data?:any,headers:Row={}){if(!Number.isInteger(status)||status<200||status>599)fail(500,'Invalid response status');const payload=data===undefined?undefined:JSON.stringify(data);for(const [k,v] of Object.entries(headers)){if(!['content-length','transfer-encoding','connection'].includes(k.toLowerCase()))res.setHeader(k,String(v))}if(payload!==undefined&&!res.hasHeader('content-type'))res.setHeader('content-type','application/json');res.statusCode=status;res.end(payload)}
 const errorResponse=(error:unknown)=>({status:error instanceof HttpError?error.status:500,body:{error:error instanceof HttpError?error.message:'Internal simulation error'}});
 const queryObject=(url:URL)=>Object.fromEntries(url.searchParams);
-function filters(url:URL){let f:Row={};const raw=url.searchParams.get('filter');if(raw){try{f=JSON.parse(raw)}catch{fail(400,'Invalid filter')}if(!f||typeof f!=='object'||Array.isArray(f))fail(400,'Invalid filter')}for(const k of ['virtualHost','virtualClient','testUuid','operationId','level','component','event']){const v=url.searchParams.get(k);if(v!==null)f[k]=v}return f}
+function filters(url:URL){let f:Row={};const raw=url.searchParams.get('filter');if(raw){try{f=JSON.parse(raw)}catch{fail(400,'Invalid filter')}if(!f||typeof f!=='object'||Array.isArray(f))fail(400,'Invalid filter')}for(const k of ['virtualHost','virtualClient','testUuid','operationId','level','component','event','transactionId','outcome','request.method','request.path']){const v=url.searchParams.get(k);if(v!==null)f[k]=v}const status=url.searchParams.get('status');if(status!==null){if(status==='null')f.status=null;else if(/^\d{3}$/.test(status)&&Number(status)>=200&&Number(status)<=599)f.status=Number(status);else fail(400,'Invalid status filter')}return f}
 const readNumber=(url:URL,key:string,fallback:number,max:number)=>{const n=Number(url.searchParams.get(key)??fallback);if(!Number.isSafeInteger(n)||n<0||n>max)fail(400,'Invalid '+key);return n};
-const safeHeaders=(headers:Row)=>Object.fromEntries(Object.entries(headers).map(([k,v])=>[k,/^(authorization|cookie|set-cookie|proxy-authorization|x-api-key)$/i.test(k)?'[redacted]':v]));
-function safeRequest(r:Row){return {...r,headers:safeHeaders(r.headers??{})}}
 export async function createRuntime(directory:string){
  const arena=await loadArena(directory);const runId=randomUUID();
- const logs=new Journal(envNumber('LOG_BYTES',2_000_000),runId,'logId'),transactions=new Journal(envNumber('TRANSACTION_BYTES',5_000_000),runId);
+ const transactionBytes=envNumber('TRANSACTION_BYTES',5_000_000),transactionEntryBytes=Math.min(transactionBytes,envNumber('TRANSACTION_ENTRY_BYTES',256000));
+ if(transactionEntryBytes<1024)throw Error('Transaction capacity must be at least 1024 bytes');
+ const logs=new Journal(envNumber('LOG_BYTES',2_000_000),runId,'logId'),transactions=new Journal(transactionBytes,runId);
  const log=(event:string,details:Row={})=>logs.add({level:'INFO',component:event.split('_')[0].toLowerCase(),event,...details});
  const handlerTimeoutMs=envNumber('HANDLER_TIMEOUT_MS',30000),interceptionTimeoutMs=envNumber('INTERCEPTION_TIMEOUT_MS',300000),consoleTimeoutMs=envNumber('CONSOLE_TIMEOUT_MS',360000);
  if([handlerTimeoutMs,interceptionTimeoutMs,consoleTimeoutMs].some(n=>n>2147483647))throw Error('Timeout exceeds timer limit');
  const controls=new Controls(log,interceptionTimeoutMs),stats=new Statistics(),active=new Map<string,{host:string,controller:AbortController}>();
- const hosts=new Hosts(arena.seed,log,envNumber('HOST_TTL_SECONDS',3600),id=>{controls.clearHost(id);for(const x of active.values())if(x.host===id)x.controller.abort()},envNumber('CLIENT_TOMBSTONE_TTL_SECONDS',3600),envNumber('CLIENT_TOMBSTONE_CAPACITY',10000),envNumber('DATABASE_BYTES',5_000_000));
+ const hosts=new Hosts(arena.seed,log,envNumber('HOST_TTL_SECONDS',3600),id=>{controls.clearHost(id);for(const x of active.values())if(x.host===id)x.controller.abort('HOST_CANCELLED')},envNumber('CLIENT_TOMBSTONE_TTL_SECONDS',3600),envNumber('CLIENT_TOMBSTONE_CAPACITY',10000),envNumber('DATABASE_BYTES',5_000_000));
  const sweep=setInterval(()=>hosts.sweep(),250);sweep.unref();
  for(const rule of arena.manifest.hooks??[])controls.add(rule);
  log('ENGINE_STARTED',{arena:arena.manifest.name??'arena',endpoints:arena.operations.length});
  const endpoints=()=>arena.operations.map(({id,method,path,op,handler})=>({id,method,path,definition:op,hasHandler:!!handler}));
  const api=createServer(async(req,res)=>{
-  const start=performance.now(),transactionId=randomUUID(),controller=new AbortController();const abort=()=>{if(!res.writableFinished)controller.abort()};res.on('close',abort);
+  const start=performance.now(),transactionId=randomUUID(),controller=new AbortController();const abort=()=>{if(!res.writableFinished)controller.abort('CLIENT_DISCONNECTED')};res.on('close',abort);
   let meta:Row={transactionId,virtualHost:null,virtualClient:req.headers['virtual-client']??null,testUuid:req.headers['test-uuid']??null,operationId:null};
-  let request:Row={method:req.method,path:req.url,headers:req.headers},response:Row|undefined;let status:number|null=null;let finishStats:((s:number|null,ms:number)=>void)|undefined;const applied:string[]=[];
+  let request:Row={method:req.method,path:req.url,headers:req.headers},response:Row|undefined;let status:number|null=null;let finishStats:((s:number|null,ms:number)=>void)|undefined;const applied:string[]=[],hookDecisions:Row[]=[];let outcome:Outcome='REJECTED',stage='admission';
+  const cancelled=():Outcome=>controller.signal.reason==='HOST_CANCELLED'?'HOST_CANCELLED':controller.signal.reason==='ENGINE_CANCELLED'?'ENGINE_CANCELLED':'CLIENT_DISCONNECTED';
+  const drop=()=>{outcome=controller.signal.aborted?cancelled():'HOOK_DROP';res.destroy()};
+  log('REQUEST_STARTED',meta);
   try{
    if(active.size>=200)fail(503,'Concurrent request limit reached');
    const url=new URL(req.url??'/','http://localhost');const op=arena.operations.find(x=>x.method===req.method&&x.regex.test(url.pathname));
+   request={...request,rawPath:req.url,path:url.pathname,query:queryObject(url)};meta={...meta,operationId:op?.id??null};
    const supplied=req.headers['virtual-client'];if(supplied!==undefined&&(typeof supplied!=='string'||supplied.includes(',')))fail(400,'Invalid virtual-client header');const client=typeof supplied==='string'?supplied:undefined;
    const host=hosts.resolve(client),db=host.db;const guard=()=>{hosts.assertCurrent(host,db);if(controller.signal.aborted)fail(410,'Request cancelled')};meta={...meta,virtualHost:host.id,operationId:op?.id??null};finishStats=stats.begin(meta);active.set(transactionId,{host:host.id,controller});
-   log('REQUEST_STARTED',meta);if(!op)fail(404,'Endpoint not found');
-   const parts=op.regex.exec(url.pathname)!;request={method:req.method,path:url.pathname,params:Object.fromEntries(op.names.map((k:string,i:number)=>[k,decodeURIComponent(parts[i+1])])),query:queryObject(url),headers:req.headers,body:await body(req)};
-   if(controller.signal.aborted){res.destroy();return}guard();validate(op,request);const ctx={...meta,meta,request,applied};
+   log('REQUEST_ADMITTED',meta);if(!op)fail(404,'Endpoint not found');
+   const parts=op.regex.exec(url.pathname)!;request={...request,method:req.method,path:url.pathname,params:Object.fromEntries(op.names.map((k:string,i:number)=>[k,decodeURIComponent(parts[i+1])])),query:queryObject(url),headers:req.headers};request.body=await body(req);
+   if(controller.signal.aborted){drop();return}guard();validate(op,request);const ctx={...meta,meta,request,applied,hookDecisions};stage='before';
    const before=await controls.apply('BEFORE',ctx,undefined,controller.signal);
-   if(before.type==='DROP'||controller.signal.aborted){res.destroy();return}guard();
-   if(before.type==='RESPONSE')response=before;
+   if(before.type==='DROP'||controller.signal.aborted){drop();return}guard();
+   if(before.type==='RESPONSE'){response=before;if(before.reason==='INTERCEPTION_TIMEOUT')outcome='INTERCEPTION_TIMEOUT';}
    else {
     if(op.handler){
-     response=await runHandler({handler:op.handler,request,db,operation:op.op,meta,signal:controller.signal,guard,timeoutMs:handlerTimeoutMs,log});
-    }else response=defaultResponse(op);
+     stage='handler';response=await runHandler({handler:op.handler,request,db,operation:op.op,meta,signal:controller.signal,guard,timeoutMs:handlerTimeoutMs,log});
+    }else{stage='default';response=defaultResponse(op);}
     if(!response||typeof response!=='object')fail(500,'Handler must return response');
-    if(controller.signal.aborted){res.destroy();return}
-    const after=await controls.apply('AFTER',ctx,response,controller.signal);if(after.type==='DROP'||controller.signal.aborted){res.destroy();return}if(after.type==='RESPONSE')response=after;
+    if(controller.signal.aborted){drop();return}
+    stage='after';const after=await controls.apply('AFTER',ctx,response,controller.signal);if(after.type==='DROP'||controller.signal.aborted){drop();return}if(after.type==='RESPONSE'){response=after;if(after.reason==='INTERCEPTION_TIMEOUT')outcome='INTERCEPTION_TIMEOUT';}
    }
-   guard();status=response.status;send(res,response.status,response.body,response.headers);
-  }catch(e){if(controller.signal.aborted||res.destroyed){res.destroy();status=null}else{response=errorResponse(e);status=response.status;try{send(res,status,response.body)}catch{res.destroy();status=null}log('REQUEST_ERROR',{...meta,level:status!==null&&status>=500?'ERROR':'WARN',message:e instanceof Error?e.message:String(e)})}}
-  finally{active.delete(transactionId);res.off('close',abort);const durationMs=performance.now()-start;finishStats?.(status,durationMs);transactions.add({...meta,request:safeRequest(request),response:status===null?null:{...response,headers:safeHeaders(response?.headers??{})},status,durationMs,outcome:status===null?'DROP':'HTTP',hooks:applied});log('REQUEST_FINISHED',{...meta,status,durationMs})}
+   guard();stage='send';status=response.status;send(res,response.status,response.body,response.headers);if(outcome!=='INTERCEPTION_TIMEOUT')outcome='HTTP';
+  }catch(e){if(controller.signal.aborted||res.destroyed){outcome=cancelled();res.destroy();status=null}else{outcome=stage==='handler'?(e instanceof HttpError&&e.status===504&&e.message==='Handler timeout'?'HANDLER_TIMEOUT':'HANDLER_ERROR'):stage==='admission'?'REJECTED':'ENGINE_ERROR';response=errorResponse(e);status=response.status;try{if(!res.headersSent){for(const name of res.getHeaderNames())res.removeHeader(name);send(res,status,response.body)}else{res.destroy();status=null}}catch{res.destroy();status=null}log('REQUEST_ERROR',{...meta,level:status!==null&&status>=500?'ERROR':'WARN',message:stage==='handler'?'Handler failed':e instanceof HttpError?e.message:'Simulation error'})}}
+  finally{active.delete(transactionId);res.off('close',abort);const durationMs=performance.now()-start;finishStats?.(status,durationMs);transactions.add(boundedTransaction({...meta,request,response:status===null?null:{status,body:request.method==='HEAD'||[204,205,304].includes(status)?undefined:response?.body,headers:res.getHeaders()},status,durationMs,outcome,hooks:applied,hookDecisions},transactionEntryBytes));log('REQUEST_FINISHED',{...meta,status,durationMs,outcome})}
  });
  const streams=new Set<ServerResponse>();
  function stream(req:IncomingMessage,res:ServerResponse,snapshot:()=>any){if(streams.size>=100)fail(503,'SSE capacity exceeded');res.writeHead(200,{'content-type':'text/event-stream','cache-control':'no-cache','connection':'keep-alive'});streams.add(res);let timer:ReturnType<typeof setInterval>;const stop=()=>{clearInterval(timer);streams.delete(res)};const tick=()=>{try{if(!res.write((()=>{const data=snapshot();return (data.runId&&Number.isSafeInteger(data.cursor)?'id: '+data.runId+':'+data.cursor+'\n':'')+'data: '+JSON.stringify(data)+'\n\n'})())){stop();res.end()}}catch{stop();res.end()}};timer=setInterval(tick,500);res.on('close',stop);tick()}
@@ -70,6 +76,7 @@ export async function createRuntime(directory:string){
    if(method==='GET'&&['logs','transactions','statistics','interceptions'].includes(p[0])){
     const filter=filters(url);let cursor=readNumber(url,'after',0,Number.MAX_SAFE_INTEGER);let previousRunId=url.searchParams.get('runId')??undefined;const lastEvent=req.headers['last-event-id'];if(typeof lastEvent==='string'&&p[1]==='stream'&&['logs','transactions'].includes(p[0])){const [previousRun,previousCursor]=lastEvent.split(':');if(/^\d+$/.test(previousCursor)&&Number.isSafeInteger(Number(previousCursor))){previousRunId=previousRun;cursor=Number(previousCursor);}}const limit=Math.max(1,readNumber(url,'limit',100,1000));const journal=p[0]==='logs'?logs:transactions;
     const snapshot=()=>{if(p[0]==='statistics')return stats.snapshot(filter);if(p[0]==='interceptions')return [...controls.pending.values()].map(x=>x.data).filter(x=>matches(x,filter));const result=journal.read(cursor,filter,limit,previousRunId);cursor=result.cursor;previousRunId=result.runId;return result};
+    if(p[0]==='transactions'&&p[1]&&p[1]!=='stream'){const entry=transactions.read(0,{transactionId:p[1]},1).entries[0];if(!entry)fail(404,'Transaction not retained');return send(res,200,entry)}
     if(p[1]==='stream')return stream(req,res,snapshot);if(p[1]==='info'&&p[0]==='logs')return send(res,200,logs.read(0,{},1));return send(res,200,snapshot());
    }
    if(p[0]==='interceptions'&&p[1]&&method==='POST'){const resolution=await body(req)??{};hosts.sweep();controls.resolve(p[1],resolution);return send(res,204)}
@@ -114,6 +121,6 @@ export async function createRuntime(directory:string){
  });
  api.requestTimeout=30000;management.requestTimeout=30000;
  const listen=(server:ReturnType<typeof createServer>,port:number,bind:string)=>new Promise<number>((ok,reject)=>{server.once('error',reject);server.listen(port,bind,()=>{server.off('error',reject);ok((server.address() as any).port)})});
- return {api,management,hosts,logs,transactions,controls,stats,async start(apiPort=0,managementPort=0,bind='127.0.0.1'){const a=await listen(api,apiPort,bind);try{return {apiPort:a,managementPort:await listen(management,managementPort,bind)}}catch(e){api.close();throw e}},async close(){log('ENGINE_STOPPING');clearInterval(sweep);for(const x of active.values())x.controller.abort();for(const s of streams)s.end();await Promise.all([api,management].map(s=>new Promise<void>(ok=>{s.close(()=>ok());s.closeAllConnections()})))}};
+ return {api,management,hosts,logs,transactions,controls,stats,async start(apiPort=0,managementPort=0,bind='127.0.0.1'){const a=await listen(api,apiPort,bind);try{return {apiPort:a,managementPort:await listen(management,managementPort,bind)}}catch(e){api.close();throw e}},async close(){log('ENGINE_STOPPING');clearInterval(sweep);for(const x of active.values())x.controller.abort('ENGINE_CANCELLED');for(const s of streams)s.end();await Promise.all([api,management].map(s=>new Promise<void>(ok=>{s.close(()=>ok());s.closeAllConnections()})))}};
 }
 if(process.argv[1]&&import.meta.url===pathToFileURL(resolve(process.argv[1])).href){const runtime=await createRuntime(process.env.ARENA_DIR??'arenas/example');const ports=await runtime.start(envNumber('API_PORT',8080),envNumber('MANAGEMENT_PORT',3000),process.env.BIND_ADDRESS??'127.0.0.1');console.log(JSON.stringify(ports));for(const signal of ['SIGINT','SIGTERM'])process.once(signal,()=>{void runtime.close().then(()=>process.exit(0))})}
