@@ -74,14 +74,14 @@ export async function loadArena(directory:string){
    const bodySchema=op.requestBody?.content?.['application/json']?.schema;
    const bodyCheck=bodySchema?strict.compile(schema(bodySchema)):null;
    const responseChecks=Object.fromEntries(Object.entries<any>(op.responses??{}).filter(([k])=>!k.startsWith('x-')).map(([k,r])=>[k,r.content?.['application/json']?.schema?strict.compile(schema(r.content['application/json'].schema)):null]));
-   let handler:any;const file=manifest.bindings?.[id];
+   let handler:any;const routeKey=method.toUpperCase()+' '+path;const direct=manifest.bindings?.[id],route=manifest.bindings?.[routeKey];if(id!==routeKey&&direct&&route)throw Error('Duplicate handler binding '+id);const file=direct??route;
    if(file){if(!/\.(mjs|js)$/.test(file))throw Error('Unsupported handler file '+file);handler=(await import(pathToFileURL(await safe(file)).href)).default;if(typeof handler!=='function')throw Error('Invalid handler '+id)}
    const regex=new RegExp('^/'+pattern+(segments.length?'/?':'')+'$');
    for(const other of operations)if(other.method===method.toUpperCase()&&overlap(other.segments,segments)&&other.names.length===names.length)throw Error('Ambiguous routes '+other.path+' and '+path);
    operations.push({id,method:method.toUpperCase(),path,segments,op,names,regex,validators,bodyCheck,responseChecks,handler});
   }
  }
- for(const id of Object.keys(manifest.bindings??{}))if(!operations.some(x=>x.id===id))throw Error('Unknown handler binding '+id);
+ for(const id of Object.keys(manifest.bindings??{}))if(!operations.some(x=>x.id===id||x.method+' '+x.path===id))throw Error('Unknown handler binding '+id);
  for(const rule of manifest.hooks??[])if(rule.operationId&&!operations.some(x=>x.id===rule.operationId))throw Error('Unknown default hook operation '+rule.operationId);
  operations.sort((a,b)=>a.names.length-b.names.length);
  const seed:Record<string,any[]>=Object.create(null);const dbPath=manifest.database??'database';
