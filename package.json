@@ -13,7 +13,7 @@
     "start": "node --experimental-strip-types packages/engine/src/server.ts",
     "test": "node --experimental-strip-types --test tests/*.test.ts",
     "build": "npm run build -w @virtual-api/console",
-    "typecheck": "tsc --noEmit --target ES2023 --module NodeNext --moduleResolution NodeNext --allowImportingTsExtensions --skipLibCheck packages/engine/src/server.ts packages/client-sdk/index.ts tests/runtime.test.ts"
+    "typecheck": "tsc --noEmit --target ES2023 --module NodeNext --moduleResolution NodeNext --allowImportingTsExtensions --skipLibCheck packages/engine/src/server.ts packages/client-sdk/index.ts tests/*.test.ts"
   },
   "dependencies": {
     "@apidevtools/swagger-parser": "^10.1.0",
