@@ -19,3 +19,5 @@ See [Arena authoring and OpenAPI runtime](arena.md) for the manifest schema, sup
 Explicit client association is mandatory when a virtual-client header is supplied. Unknown clients return 409 and retained former associations return 410; neither falls back to default. See [Virtual Hosts](virtual-hosts.md).
 
 See [Host-scoped JSON database](database.md) for configuration, CRUD, filters, reset semantics and management API.
+
+See [JavaScript operation handlers](handlers.md) for context, response validation and independent timeout configuration.
