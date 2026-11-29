@@ -13,3 +13,5 @@ Hooks match by scope, operation and selectors; greater specificity wins, then pr
 This is a trusted-network developer tool, not a production service. The SDK exposes the management API with typed host/rule/response objects and async SSE iteration. See tests/runtime.test.ts for automation examples.
 
 See [Application Log](application-log.md) for the structured log schema, cursor and runId protocol, retention gaps, and console history behavior.
+
+See [Arena authoring and OpenAPI runtime](arena.md) for the manifest schema, supported contract subset, request validation and default-response precedence.
