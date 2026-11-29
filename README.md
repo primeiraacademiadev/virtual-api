@@ -59,3 +59,5 @@ See [Transaction journal](docs/transactions.md) for outcomes, retention, truncat
 See [Hooks and fault injection](docs/hooks.md) for host isolation, selectors, precedence and limits.
 
 See [Interactive interception](docs/interceptions.md) for manual response control and negative testing.
+
+See [Statistics and monitoring](docs/statistics.md) for aggregate counters, filtering and cardinality limits.
