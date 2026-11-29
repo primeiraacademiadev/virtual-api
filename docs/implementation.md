@@ -25,3 +25,5 @@ See [JavaScript operation handlers](handlers.md) for context, response validatio
 See [Transaction journal](transactions.md) for outcomes, retention, truncation and correlation.
 
 See [Hooks](hooks.md) and [Configuration](configuration.md).
+
+See [Interactive interception](interceptions.md) for exactly-once resolution, configurable pending capacity and editor semantics.
