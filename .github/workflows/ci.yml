@@ -1,0 +1,50 @@
+name: CI
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  secret-scan:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Gitleaks - reachable Git history
+        run: |
+          docker run --rm -v "$GITHUB_WORKSPACE:/repo:ro" -e GIT_CONFIG_COUNT=1 -e GIT_CONFIG_KEY_0=safe.directory -e GIT_CONFIG_VALUE_0=/repo ghcr.io/gitleaks/gitleaks:v8.24.2 git --redact=100 --no-banner --log-opts='--all' /repo
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - run: npm ci --ignore-scripts
+      - run: npm run typecheck
+      - run: npm test
+      - run: npm run build
+      - run: docker build -t virtual-api:ci .
+      - name: Standalone Docker acceptance
+        run: |
+          set -euo pipefail
+          docker run -d --name virtual-api-acceptance -p 127.0.0.1:3000:3000 -p 127.0.0.1:8080:8080 virtual-api:ci
+          trap 'docker logs virtual-api-acceptance; docker rm -f virtual-api-acceptance' EXIT
+          for i in $(seq 1 30); do
+            if curl --fail --silent http://127.0.0.1:3000/health; then break; fi
+            sleep 1
+          done
+          curl --fail --silent http://127.0.0.1:3000/health
+          node --experimental-strip-types examples/standalone-acceptance.ts
+  browser:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - run: npm ci --ignore-scripts
+      - run: npm run build
+      - run: npm install --no-save --package-lock=false playwright@1.56.0
+      - run: npx playwright install --with-deps chromium
+      - run: node --experimental-strip-types --test browser-tests/*.test.mjs

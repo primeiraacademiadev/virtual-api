@@ -1,0 +1,10 @@
+{
+  "name": "Example Arena",
+  "version": "1.0.0",
+  "openapi": "openapi.yaml",
+  "database": "database",
+  "bindings": {
+    "listItems": "functions/list.mjs",
+    "createItem": "functions/create.mjs"
+  }
+}

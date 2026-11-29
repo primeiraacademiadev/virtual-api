@@ -1,0 +1,19 @@
+# Transaction journal
+
+Independent in-memory circular journal of completed HTTP interactions admitted to the simulated HTTP server callback (including rejected routing and validation). Not a packet capture: malformed HTTP rejected by Node before the callback is excluded. Sequence id is assigned on completion; transactionId is a UUID assigned at entry and shared with application logs. runId identifies engine lifetime. Host expiry does not erase retained transactions.
+
+Each entry contains id, runId, timestamp, transactionId, virtualHost, virtualClient, testUuid, operationId, request (method, path, rawPath, params, query, headers, parsed JSON body when available), response (status, headers configured on the server, body when applicable), durationMs, status, outcome, hooks (IDs) and hookDecisions (phase, action, result, status/reason and interceptionId when applicable). Rejected bodies may be unavailable; response null indicates no completed HTTP response. This is application-level data, not raw bytes or proof of remote receipt. Transport-generated headers may be absent.
+
+Outcomes: HTTP (including deliberate hook HTTP errors), REJECTED (routing/contract/admission), HANDLER_ERROR, HANDLER_TIMEOUT, HOOK_DROP, CLIENT_DISCONNECTED, HOST_CANCELLED, INTERCEPTION_TIMEOUT, ENGINE_CANCELLED, ENGINE_ERROR. Status remains independent; null means no completed HTTP response.
+
+## Retention
+
+TRANSACTION_BYTES defaults to 100000000 serialized UTF-8 bytes, TRANSACTION_ENTRY_BYTES to 5000000, capped by total capacity. Effective minimum 1024 bytes. Oversized records omit whole fields in a deterministic order, with truncation.omitted and truncation.originalBytes; extreme records retain a minimal summary. Old entries are evicted FIFO only as needed. This is serialized data size, not total process memory. No disk persistence. See [Configuration](configuration.md) for sizing examples and independent HTTP body limits.
+
+Authorization, proxy-authorization, cookie, set-cookie and x-api-key header values are redacted case-insensitively. No generic payload anonymization: use synthetic data exclusively, including URLs, identifiers and custom headers. Logs correlate by transactionId rather than duplicating request/response bodies.
+
+## API
+
+GET /transactions and /transactions/stream share cursor (after), runId, limit and filter semantics with application logs. Exact filters include transactionId, outcome, status (number or null in JSON filter), virtualHost, virtualClient, testUuid, operationId, request.method and request.path. GET /transactions/:transactionId returns retained detail or 404. GET /logs?transactionId=... returns correlated events. SDK provides transactions(filter, after, runId) and transaction(id). Console exposes local text search, structured filters, request/response/hook detail, truncation indicators and navigation in both directions. Browser acceptance remains #11.
+
+Tests cover capacity, redaction, rejection, correlation and interruption causes.
