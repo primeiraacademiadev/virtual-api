@@ -38,6 +38,7 @@ Set ARENA_DIR to select a different trusted Arena. Do not expose either listener
 
 - [Developer guide](docs/implementation.md)
 - [Application Log](docs/application-log.md)
+- [Arena authoring and OpenAPI runtime](docs/arena.md)
 - [Architecture decisions](docs/adr/README.md)
 - [Licensing policy](docs/adr/0008-licensing.md)
 
