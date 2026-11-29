@@ -9,7 +9,7 @@ API virtualization for automated testing. Virtual API simulates external HTTP AP
 - **SDK** — TypeScript client for automated test orchestration.
 - **Arena** — independently maintained provider contract, fixtures, handlers and defaults. The example Arena is supplied; TOConline is a separate delivery.
 
-The simulated API and management API use separate listeners. State is ephemeral; restarting restores the initial Arena data. Missing or unknown virtual clients use the shared default host, while registered clients route to isolated hosts. This is a trusted test environment, not an authorization boundary or a production service. Use synthetic data only.
+The simulated API and management API use separate listeners. State is ephemeral; restarting restores the initial Arena data. Only requests without a virtual-client header use the shared default host implicitly; supplied clients require explicit association. This is a trusted test environment, not an authorization boundary or a production service. Use synthetic data only.
 
 ## Quick start
 
@@ -35,6 +35,8 @@ docker run --rm -p 127.0.0.1:3000:3000 -p 127.0.0.1:8080:8080 virtual-api
 Set ARENA_DIR to select a different trusted Arena. Do not expose either listener to untrusted networks.
 
 ## Documentation
+
+- [Configuration reference](docs/configuration.md)
 
 - [Developer guide](docs/implementation.md)
 - [Application Log](docs/application-log.md)
