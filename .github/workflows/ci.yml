@@ -22,6 +22,8 @@ jobs:
           node-version: '24'
       - run: npm ci --ignore-scripts
       - run: npm run typecheck
+      - name: Verify publishable Client SDK
+        run: node scripts/check-client-package.mjs
       - run: npm test
       - run: npm run build
       - run: docker build -t virtual-api:ci .
