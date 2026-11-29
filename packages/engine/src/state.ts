@@ -6,14 +6,14 @@ export class HttpError extends Error { status:number; constructor(status:number,
 export function fail(status:number,message:string):never { throw new HttpError(status,message) }
 export function matches(row:any, query:Row={}):boolean {
   return Object.entries(query).every(([key,value])=>{
-    const actual=key.split('.').reduce((o,k)=>o?.[k],row);
+    const actual=key.split('.').reduce((o,k)=>o!=null&&Object.hasOwn(Object(o),k)?o[k]:undefined,row);
     return JSON.stringify(actual)===JSON.stringify(value);
   });
 }
 export class Journal {
   private rows:Row[]=[]; private bytes=0; private next=1;
   maxBytes:number;runId:string;constructor(maxBytes=2_000_000,runId=randomUUID()){this.maxBytes=maxBytes;this.runId=runId}
-  add(row:Row){const entry={...clone(row),id:this.next++,runId:this.runId,timestamp:new Date().toISOString()}; const size=Buffer.byteLength(JSON.stringify(entry)); if(size<=this.maxBytes){this.rows.push(entry);this.bytes+=size;while(this.bytes>this.maxBytes){this.bytes-=Buffer.byteLength(JSON.stringify(this.rows.shift()));}}return entry;}
+  add(row:Row){const entry={...clone(row),id:this.next++,runId:this.runId,timestamp:new Date().toISOString()}; const size=Buffer.byteLength(JSON.stringify(entry)); if(size>this.maxBytes){this.rows=[];this.bytes=0;return entry;}if(size<=this.maxBytes){this.rows.push(entry);this.bytes+=size;while(this.bytes>this.maxBytes){this.bytes-=Buffer.byteLength(JSON.stringify(this.rows.shift()));}}return entry;}
   read(after=0,filter:Row={},limit=100){const first=this.rows[0]?.id??this.next;const candidates=this.rows.filter(r=>r.id>after);const selected=candidates.filter(r=>matches(r,filter)).slice(0,limit);const cursor=selected.length===limit?selected.at(-1)!.id:this.next-1;return {runId:this.runId,first,last:this.next-1,cursor,gap:after<first-1,bytes:this.bytes,maxBytes:this.maxBytes,entries:clone(selected)};}
 }
 export class Database {
@@ -25,7 +25,7 @@ export class Database {
     if(!/^[\w-]{1,100}$/.test(name))fail(400,'Invalid collection');
     const rows=()=>this.data[name]??[];
     const write=(next:Row[])=>{const data=Object.assign(Object.create(null),this.data,{[name]:next});this.check(data);this.data=data;};
-    return {find:(query:Row={})=>clone(rows().filter(r=>matches(r,query))),findOne:(q:Row={})=>clone(rows().find(r=>matches(r,q))??null),count:(q:Row={})=>rows().filter(r=>matches(r,q)).length,insert:(row:Row)=>{if(!row||typeof row!=='object'||Array.isArray(row))fail(400,'Expected object');const item=clone(row);write([...rows(),item]);return clone(item)},update:(q:Row,patch:Row)=>{let count=0;write(rows().map(r=>matches(r,q)?(count++,{...r,...clone(patch)}):r));return count},delete:(q:Row)=>{const before=rows();const next=before.filter(r=>!matches(r,q));write(next);return before.length-next.length}};
+    return {find:(query:Row={})=>clone(rows().filter(r=>matches(r,query))),findOne:(q:Row={})=>clone(rows().find(r=>matches(r,q))??null),count:(q:Row={})=>rows().filter(r=>matches(r,q)).length,insert:(row:Row)=>{if(!row||typeof row!=='object'||Array.isArray(row))fail(400,'Expected object');const item=clone(row);write([...rows(),item]);return clone(item)},update:(q:Row,patch:Row)=>{if(!q||typeof q!=='object'||Array.isArray(q)||!patch||typeof patch!=='object'||Array.isArray(patch))fail(400,'Expected filter and patch objects');let count=0;write(rows().map(r=>matches(r,q)?(count++,{...r,...clone(patch)}):r));return count},delete:(q:Row)=>{const before=rows();const next=before.filter(r=>!matches(r,q));write(next);return before.length-next.length}};
   }
 }
 export type Host={id:string,name:string,expiresAt:number|null,db:Database,clients:Set<string>};
@@ -33,11 +33,11 @@ export class Hosts {
   readonly hosts=new Map<string,Host>();readonly clients=new Map<string,string>();readonly expired=new Map<string,number>();
   private seed:Record<string,Row[]>;private log:(event:string,details?:Row)=>void;private defaultTTL:number;private onRemove:(id:string)=>void;constructor(seed:Record<string,Row[]>,log:(event:string,details?:Row)=>void,defaultTTL=3600,onRemove:(id:string)=>void=()=>{}){this.seed=seed;this.log=log;this.defaultTTL=defaultTTL;this.onRemove=onRemove;this.hosts.set('default',{id:'default',name:'Default',expiresAt:null,db:new Database(seed),clients:new Set()})}
   private duration(n:any){if(!Number.isSafeInteger(n)||n<=0||n>86400*30)fail(400,'Invalid duration');return n*1000}
-  create(name='Virtual host',ttl=this.defaultTTL,empty=false){this.sweep();if(this.hosts.size>=100)fail(507,'Host capacity exceeded');const id=randomUUID();const h={id,name,expiresAt:Date.now()+this.duration(ttl),db:new Database(empty?{}:this.seed),clients:new Set<string>()};this.hosts.set(id,h);this.log('HOST_CREATED',{virtualHost:id});return h}
+  create(name='Virtual host',ttl=this.defaultTTL,empty=false){if(typeof name!=='string'||name.length>256||typeof empty!=='boolean')fail(400,'Invalid host options');this.sweep();if(this.hosts.size>=100)fail(507,'Host capacity exceeded');const id=randomUUID();const h={id,name,expiresAt:Date.now()+this.duration(ttl),db:new Database(empty?{}:this.seed),clients:new Set<string>()};this.hosts.set(id,h);this.log('HOST_CREATED',{virtualHost:id});return h}
   get(id:string){this.sweep();const h=this.hosts.get(id);if(!h)fail(404,'Host not found');return h}
   describe(h:Host){return {id:h.id,name:h.name,expiresAt:h.expiresAt,clients:[...h.clients]}}
   list(){this.sweep();return [...this.hosts.values()].map(h=>this.describe(h))}
-  extend(id:string,seconds:number){const h=this.get(id);if(h.expiresAt===null)fail(400,'Default host has no TTL');h.expiresAt+=this.duration(seconds);this.log('HOST_EXTENDED',{virtualHost:id,expiresAt:h.expiresAt});return this.describe(h)}
+  extend(id:string,seconds:number){const h=this.get(id);if(h.expiresAt===null)fail(400,'Default host has no TTL');const expiry=h.expiresAt+this.duration(seconds);if(expiry>Date.now()+86400*30*1000)fail(400,'Maximum remaining TTL is 30 days');h.expiresAt=expiry;this.log('HOST_EXTENDED',{virtualHost:id,expiresAt:h.expiresAt});return this.describe(h)}
   associate(id:string,client:string){const h=this.get(id);if(typeof client!=='string'||!client||client.length>256)fail(400,'Invalid client');if(!this.clients.has(client)&&this.clients.size>=10000)fail(507,'Client capacity exceeded');const previous=this.clients.get(client);if(previous)this.hosts.get(previous)?.clients.delete(client);this.expired.delete(client);this.clients.set(client,id);h.clients.add(client);this.log('CLIENT_ASSOCIATED',{virtualHost:id,virtualClient:client})}
   detach(id:string,client:string){const h=this.get(id);if(this.clients.get(client)===id){this.clients.delete(client);h.clients.delete(client);this.log('CLIENT_DETACHED',{virtualHost:id,virtualClient:client})}}
   resolve(client?:string){this.sweep();if(client&&this.expired.has(client))fail(410,'Virtual client host expired');return this.get(client?this.clients.get(client)??'default':'default')}
