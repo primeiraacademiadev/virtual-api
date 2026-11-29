@@ -2,14 +2,14 @@ import {randomUUID} from 'node:crypto';
 import {validateHeaderName,validateHeaderValue} from 'node:http';
 import {fail,matches,clone,jsonValue,jsonEqual} from './state.ts';
 import type {Row} from './state.ts';
-type HookLimits={maxRules:number;maxRuleBytes:number;maxDelayMs:number};
-const defaults:HookLimits={maxRules:1000,maxRuleBytes:64000,maxDelayMs:60000};
+type HookLimits={maxRules:number;maxRuleBytes:number;maxDelayMs:number;maxPending:number};
+const defaults:HookLimits={maxRules:1000,maxRuleBytes:64000,maxDelayMs:60000,maxPending:100};
 function object(value:any){return value!==null&&typeof value==='object'&&!Array.isArray(value)}
 function selectorMatch(actual:any,filter:Row){return Object.entries(filter).every(([key,value])=>{
  let current=actual;for(const part of key.split('.')){if(current===null||typeof current!=='object'||!Object.hasOwn(current,part))return false;current=current[part]}return jsonEqual(current,value);
 })}
 export class Controls {
-  rules=new Map<string,Row>(); pending=new Map<string,{data:Row,finish:(x:Row)=>void}>();
+  rules=new Map<string,Row>(); pending=new Map<string,{data:Row,finish:(x:Row)=>void;expire:()=>void;deadline:number}>();
   private interceptionTimeoutMs:number;private limits:HookLimits;
   private log:(event:string,details:Row)=>void;
   constructor(log:(event:string,details:Row)=>void,interceptionTimeoutMs=300000,limits:Partial<HookLimits>={}){
@@ -68,15 +68,35 @@ export class Controls {
     if(a.type==='DELAY'){await new Promise<void>(resolve=>{const done=()=>{clearTimeout(timer);signal.removeEventListener('abort',done);resolve()};const timer=setTimeout(done,a.delayMs);signal.addEventListener('abort',done,{once:true})});return finish({type:signal.aborted?'DROP':'CONTINUE'})}
     if(a.type==='ERROR'||a.type==='RESPONSE')return finish({type:'RESPONSE',status:a.status,headers:a.headers,body:a.body});
     if(a.type==='DROP')return finish(a);
-    if(this.pending.size>=100)fail(507,'Interception capacity exceeded');
+    if(this.pending.size>=this.limits.maxPending)fail(507,'Interception capacity exceeded');
     const id=randomUUID();decision.interceptionId=id;return new Promise(resolve=>{
-      const done=(x:Row)=>{if(!this.pending.delete(id))return;clearTimeout(timer);signal.removeEventListener('abort',abort);this.log('INTERCEPTION_RESOLVED',{...ctx.meta,interceptionId:id,result:x.type});resolve(finish(x))};
-      const abort=()=>done({type:'DROP'});const timeout=a.timeoutMs??this.interceptionTimeoutMs;const timer=setTimeout(()=>done({type:'RESPONSE',status:504,reason:'INTERCEPTION_TIMEOUT',body:{error:'Interception timeout'}}),timeout);
-      this.pending.set(id,{data:{...ctx.meta,id,operationId:ctx.operationId,phase,request:ctx.request,response,expiresAt:Date.now()+timeout},finish:done});
+      const done=(x:Row)=>{if(!this.pending.delete(id))return;clearTimeout(timer);signal.removeEventListener('abort',abort);this.log('INTERCEPTION_RESOLVED',{...ctx.meta,interceptionId:id,result:x.type,reason:x.reason,status:x.status});resolve(finish(x))};
+      const abort=()=>done({type:'DROP',reason:'CANCELLED'});const timeout=a.timeoutMs??this.interceptionTimeoutMs;const deadline=performance.now()+timeout;const expire=()=>done({type:'RESPONSE',status:504,reason:'INTERCEPTION_TIMEOUT',body:{error:'Interception timeout'}});const timer=setTimeout(expire,timeout);
+      this.pending.set(id,{data:{...ctx.meta,id,operationId:ctx.operationId,phase,request:ctx.request,response,expiresAt:Date.now()+timeout},finish:done,expire,deadline});
       signal.addEventListener('abort',abort,{once:true});this.log('REQUEST_INTERCEPTED',{...ctx.meta,interceptionId:id});
     })
   }
-  resolve(id:string,action:Row){const p=this.pending.get(id);if(!p)fail(404,'Interception not found');if(!['CONTINUE','DROP','RESPONSE'].includes(action.type))fail(400,'Invalid resolution');if(action.type==='RESPONSE'&&(!Number.isInteger(action.status)||action.status<200||action.status>599))fail(400,'Invalid status');p.finish(action)}
+  resolve(id:string,action:Row){
+   const p=this.pending.get(id);if(!p)fail(404,'Interception not found');
+   if(performance.now()>=p.deadline){p.expire();fail(404,'Interception expired')}
+   if(!object(action)||!['CONTINUE','DROP','RESPONSE'].includes(action.type))fail(400,'Invalid resolution');
+   jsonValue(action);
+   const allowed=action.type==='RESPONSE'?['type','status','headers','body']:['type'];
+   if(Object.keys(action).some(k=>!allowed.includes(k)))fail(400,'Unexpected resolution field');
+   if(action.type==='RESPONSE'){
+    if(!Number.isInteger(action.status)||action.status<200||action.status>599)fail(400,'Invalid status');
+    if(action.body!==undefined&&([204,205,304].includes(action.status)||p.data.request.method==='HEAD'))fail(400,'HTTP response cannot contain a body');
+    if(action.headers!==undefined){
+     if(!object(action.headers))fail(400,'Invalid headers');
+     const names=new Set<string>();
+     for(const [name,value] of Object.entries(action.headers)){
+      const key=name.toLowerCase();if(typeof value!=='string'||names.has(key)||['content-length','transfer-encoding','connection'].includes(key))fail(400,'Invalid header');
+      try{validateHeaderName(name);validateHeaderValue(name,value)}catch{fail(400,'Invalid header')}names.add(key);
+     }
+    }
+   }
+   p.finish(clone(action));
+  }
 }
 export class Statistics {
   groups=new Map<string,Row>(); overflow=0;
