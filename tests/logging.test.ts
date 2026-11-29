@@ -42,6 +42,7 @@ test('observed database operations log counts and metadata without data payloads
 test('HTTP logs correlate handler database events and reset polling after restart',async()=>{
  const a=await createRuntime('arenas/example');const ports=await a.start();let old:any;
  try{
+  a.hosts.associate('default','synthetic-client');
   const res=await fetch('http://127.0.0.1:'+ports.apiPort+'/items',{method:'POST',headers:{'content-type':'application/json','virtual-client':'synthetic-client','test-uuid':'synthetic-test'},body:JSON.stringify({name:'synthetic-item'})});assert.equal(res.status,201);
   old=await(await fetch('http://127.0.0.1:'+ports.managementPort+'/logs')).json();
   const event=old.entries.find((x:any)=>x.event==='DATABASE_INSERT');assert.equal(event.source,'handler');assert.equal(event.virtualHost,'default');assert.equal(event.virtualClient,'synthetic-client');assert.equal(event.testUuid,'synthetic-test');assert.ok(event.transactionId);assert.equal(typeof event.logId,'number');assert.ok(!JSON.stringify(event).includes('synthetic-item'));
