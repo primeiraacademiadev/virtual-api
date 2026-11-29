@@ -35,6 +35,7 @@ export async function createRuntime(directory:string){
  for(const rule of arena.manifest.hooks??[])registerHook(rule);
  log('ENGINE_STARTED',{arena:arena.manifest.name??'arena',endpoints:arena.operations.length});
  const endpoints=()=>arena.operations.map(({id,method,path,op,handler})=>({id,method,path,definition:op,hasHandler:!!handler}));
+ const explorerAdmissions=new Map<string,string>();
  const api=createServer(async(req,res)=>{
   const start=performance.now(),transactionId=randomUUID(),controller=new AbortController();const abort=()=>{if(!res.writableFinished)controller.abort('CLIENT_DISCONNECTED')};res.on('close',abort);
   let meta:Row={transactionId,virtualHost:null,virtualClient:req.headers['virtual-client']??null,testUuid:req.headers['test-uuid']??null,operationId:null};
@@ -47,7 +48,7 @@ export async function createRuntime(directory:string){
    const url=new URL(req.url??'/','http://localhost');const op=arena.operations.find(x=>x.method===req.method&&x.regex.test(url.pathname));
    request={...request,rawPath:req.url,path:url.pathname,query:queryObject(url)};meta={...meta,operationId:op?.id??null};
    const supplied=req.headers['virtual-client'];if(supplied!==undefined&&(typeof supplied!=='string'||supplied.includes(',')))fail(400,'Invalid virtual-client header');const client=typeof supplied==='string'?supplied:undefined;
-   const host=hosts.resolve(client),db=host.db;const guard=()=>{hosts.assertCurrent(host,db);if(controller.signal.aborted)fail(410,'Request cancelled')};meta={...meta,virtualHost:host.id,operationId:op?.id??null};finishStats=stats.begin(meta);active.set(transactionId,{host:host.id,controller});
+   const host=hosts.resolve(client),expected=req.headers['x-virtual-api-explorer-ticket'];if(typeof expected==='string'){const bound=explorerAdmissions.get(expected);explorerAdmissions.delete(expected);if(!bound||bound!==host.id)fail(409,'Explorer context changed');delete req.headers['x-virtual-api-explorer-ticket'];delete request.headers['x-virtual-api-explorer-ticket']}const db=host.db;const guard=()=>{hosts.assertCurrent(host,db);if(controller.signal.aborted)fail(410,'Request cancelled')};meta={...meta,virtualHost:host.id,operationId:op?.id??null};finishStats=stats.begin(meta);active.set(transactionId,{host:host.id,controller});
    log('REQUEST_ADMITTED',meta);if(!op)fail(404,'Endpoint not found');
    const parts=op.regex.exec(url.pathname)!;request={...request,method:req.method,path:url.pathname,params:Object.fromEntries(op.names.map((k:string,i:number)=>[k,decodeURIComponent(parts[i+1])])),query:queryObject(url),headers:req.headers};request.body=await body(req,requestBodyBytes);
    if(controller.signal.aborted){drop();return}guard();validate(op,request);const ctx={...meta,meta,request,applied,hookDecisions};stage='before';
@@ -84,11 +85,12 @@ export async function createRuntime(directory:string){
     const target=op.path.replace(/\{([^}]+)\}/g,(_,key)=>{if(!Object.hasOwn(params,key)||!['string','number','boolean'].includes(typeof params[key]))fail(400,'Missing path parameter '+key);const value=String(params[key]);if(!value||value==='.'||value==='..')fail(400,'Invalid path parameter');return encodeURIComponent(value)});
     if(!target.startsWith('/')||target.startsWith('//')||!op.regex.test(target))fail(400,'Invalid operation path');
     const qs=new URLSearchParams();for(const [key,value] of Object.entries(query)){if(!['string','number','boolean'].includes(typeof value))fail(400,'Expected scalar query parameter');qs.set(key,String(value))}
-    const forwarded:Record<string,string>={};for(const [key,value] of Object.entries(headers)){const name=key.toLowerCase();if(typeof value!=='string'||['host','virtual-client','connection','content-length','transfer-encoding','upgrade','expect','trailer','te'].includes(name)||Object.hasOwn(forwarded,name))fail(400,'Invalid explorer header');try{validateHeaderName(key);validateHeaderValue(key,value)}catch{fail(400,'Invalid explorer header')}forwarded[name]=value}
+    const forwarded:Record<string,string>={};for(const [key,value] of Object.entries(headers)){const name=key.toLowerCase();if(typeof value!=='string'||['host','virtual-client','connection','content-length','transfer-encoding','upgrade','expect','trailer','te','x-virtual-api-explorer-ticket'].includes(name)||Object.hasOwn(forwarded,name))fail(400,'Invalid explorer header');try{validateHeaderName(key);validateHeaderValue(key,value)}catch{fail(400,'Invalid explorer header')}forwarded[name]=value}
     forwarded['virtual-client']=input.clientId;const payload=input.body===undefined?undefined:JSON.stringify(input.body);if(payload!==undefined){forwarded['content-type']??='application/json';forwarded['content-length']=String(Buffer.byteLength(payload))}
     const address=api.address();if(!address||typeof address==='string')fail(503,'Simulation listener unavailable');
-    const result=await new Promise<Row>((ok,reject)=>{
-     let done=false;const finish=(result:Row)=>{if(done)return;done=true;clearTimeout(timer);res.off('close',cancel);ok(result)};
+    const ticket=randomUUID();explorerAdmissions.set(ticket,h.id);forwarded['x-virtual-api-explorer-ticket']=ticket;
+    const result=await new Promise<Row>((ok)=>{
+     let done=false;const finish=(result:Row)=>{if(done)return;done=true;explorerAdmissions.delete(ticket);clearTimeout(timer);res.off('close',cancel);ok(result)};
      const outbound=httpRequest({hostname:address.address==='0.0.0.0'?'127.0.0.1':address.address==='::'?'::1':address.address,port:address.port,method:op.method,path:target+(qs.size?'?'+qs:''),headers:forwarded},incoming=>{
       let bytes=0;const chunks:Buffer[]=[];incoming.on('data',chunk=>{bytes+=chunk.length;if(bytes<=requestBodyBytes)chunks.push(chunk)});incoming.on('end',()=>finish({status:incoming.statusCode,headers:incoming.headers,bodyText:Buffer.concat(chunks).toString(),truncated:bytes>requestBodyBytes}));incoming.on('aborted',()=>finish({status:null,transportError:'Response interrupted'}));incoming.on('error',()=>finish({status:null,transportError:'Response interrupted'}));
      });
