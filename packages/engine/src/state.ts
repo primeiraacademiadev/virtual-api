@@ -17,7 +17,7 @@ export class Journal {
   read(after=0,filter:Row={},limit=100,previousRunId?:string){const reset=previousRunId!==undefined&&previousRunId!==this.runId||after>this.next-1;if(reset)after=0;const first=this.rows[0]?.[this.idKey]??this.next;const candidates=this.rows.filter(r=>r[this.idKey]>after);const selected=candidates.filter(r=>matches(r,filter)).slice(0,limit);const cursor=selected.length===limit?selected.at(-1)![this.idKey]:this.next-1;return {runId:this.runId,reset,first,last:this.next-1,cursor,gap:after<first-1,missing:after<first-1?{from:after+1,to:first-1}:null,bytes:this.bytes,maxBytes:this.maxBytes,entries:clone(selected)};}
 }
 // JSON only: reject lossy serialization, cycles, sparse arrays and non-plain objects.
-function jsonValue(value:any,ancestors=new Set<any>(),depth=0):void {
+export function jsonValue(value:any,ancestors=new Set<any>(),depth=0):void {
  if(depth>100)fail(400,'JSON nesting limit exceeded');
  if(value===null||typeof value==='string'||typeof value==='boolean'||typeof value==='number'&&Number.isFinite(value))return;
  if(!value||typeof value!=='object'||ancestors.has(value))fail(400,'Expected valid JSON value');
