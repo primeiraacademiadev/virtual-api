@@ -17,3 +17,5 @@ Authorization, proxy-authorization, cookie, set-cookie and x-api-key header valu
 GET /transactions and /transactions/stream share cursor (after), runId, limit and filter semantics with application logs. Exact filters include transactionId, outcome, status (number or null in JSON filter), virtualHost, virtualClient, testUuid, operationId, request.method and request.path. GET /transactions/:transactionId returns retained detail or 404. GET /logs?transactionId=... returns correlated events. SDK provides transactions(filter, after, runId) and transaction(id). Console exposes local text search, structured filters, request/response/hook detail, truncation indicators and navigation in both directions. Browser acceptance remains #11.
 
 Tests cover capacity, redaction, rejection, correlation and interruption causes.
+
+For URL-encoded form requests, both request and response body values in completed transaction history are replaced with `[redacted]`. Live interception data and handler inputs remain visible in the trusted test environment; use synthetic credentials only.

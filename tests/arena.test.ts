@@ -73,3 +73,29 @@ test('structured JSON supports per-media schemas, charset, defaults and explorer
   }finally{await runtime.close()}
  });
 });
+
+test('form requests decode UTF-8, coerce scalars, reject duplicates and redact history',async()=>{
+ const form='application/x-www-form-urlencoded';
+ const doc=contract({'/token':{post:{operationId:'token',requestBody:{required:true,content:{[form]:{schema:{type:'object',required:['code','count'],properties:{code:{type:'string',enum:['a b+c&é']},count:{type:'integer'}},additionalProperties:false}}}},responses:{'200':json({type:'object'},{access_token:'synthetic-secret'})}}}});
+ await fixture(doc,async dir=>{
+  const runtime=await createRuntime(dir),ports=await runtime.start();
+  try{
+   const api='http://127.0.0.1:'+ports.apiPort,mgmt='http://127.0.0.1:'+ports.managementPort;
+   const call=(body:string,type=form)=>fetch(api+'/token',{method:'POST',headers:{'content-type':type},body});
+   const ok=await call('code=a+b%2Bc%26%C3%A9&count=2',form+'; charset=UTF-8');assert.equal(ok.status,200);assert.deepEqual(await ok.json(),{access_token:'synthetic-secret'});
+   for(const body of ['code=%ZZ&count=2','code=%FF&count=2','code=x&code=y&count=2','code=x&count=no','__proto__=x','count=2'])assert.equal((await call(body)).status,400);
+   assert.equal((await call('code=x','text/plain')).status,415);
+   const history:any=await(await fetch(mgmt+'/transactions')).json();const entry=history.entries.find((e:any)=>e.status===200);
+   assert.equal(entry.request.body,'[redacted]');assert.equal(entry.response.body,'[redacted]');
+   const clientId='form-explorer';
+   const associated=await fetch(mgmt+'/virtual-hosts/default/clients',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({clientId})});assert.equal(associated.status,204);
+   const e=await fetch(mgmt+'/virtual-hosts/default/explore',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({clientId,operationId:'token',body:{code:'a b+c&é',count:2}})});
+   assert.equal((await e.json()).status,200);
+  }finally{await runtime.close()}
+ });
+});
+test('structured media suffix requires concrete valid token',async()=>{
+ const {isJsonMedia}=await import('../packages/engine/src/arena.ts');
+ for(const m of ['application/vnd.api+json','application/problem+json','application/x-custom$test+json'])assert.equal(isJsonMedia(m),true);
+ for(const m of ['application/+json','application/foo bar+json','application/*+json','text/foo+json'])assert.equal(isJsonMedia(m),false);
+});

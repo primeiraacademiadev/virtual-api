@@ -6,6 +6,7 @@ export function boundedTransaction(row:Row,maxBytes:number):Row{
  // Reserve room for the journal's id, runId and timestamp.
  const budget=maxBytes-128;
  const entry:Row={...row,request:{...row.request,headers:safeHeaders(row.request?.headers??{})},response:row.response?{...row.response,headers:safeHeaders(row.response.headers??{})}:null};
+ if(String(row.request?.headers?.['content-type']??'').split(';')[0].trim().toLowerCase()==='application/x-www-form-urlencoded'){if(Object.hasOwn(entry.request,'body'))entry.request.body='[redacted]';if(entry.response&&Object.hasOwn(entry.response,'body'))entry.response.body='[redacted]'}
  if(bytes(entry)<=budget)return entry;
  const omitted:string[]=[];entry.truncation={omitted,originalBytes:bytes(entry)};
  for(const [side,key] of [['request','body'],['response','body'],['request','headers'],['response','headers'],['request','query'],['request','params'],['request','rawPath'],['request','path']]){

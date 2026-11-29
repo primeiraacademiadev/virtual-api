@@ -4,17 +4,18 @@ import {randomUUID} from 'node:crypto';
 import {readFile} from 'node:fs/promises';
 import {resolve} from 'node:path';
 import {pathToFileURL} from 'node:url';
-import {loadArena,validate,defaultResponse,mediaType,preferredJsonMedia,responseHeaders} from './arena.ts';
+import {loadArena,validate,defaultResponse,mediaType,preferredJsonMedia,responseHeaders,FORM_MEDIA} from './arena.ts';
 import {Journal,Hosts,HttpError,fail,matches} from './state.ts';
 import type {Row} from './state.ts';
 import {boundedTransaction} from './transaction.ts';
 import type {Outcome} from './transaction.ts';
 import {runHandler} from './handler.ts';
 import type {HandlerRequest} from '../../arena-sdk/index.ts';
+import {decodeForm,encodeForm} from './form.ts';
 import {Controls,Statistics} from './controls.ts';
 
 const envNumber=(key:string,fallback:number)=>{const n=Number(process.env[key]??fallback);if(!Number.isSafeInteger(n)||n<1)throw Error('Invalid '+key);return n};
-async function body(req:IncomingMessage,maxBytes:number,allowed?:Record<string,unknown>){let size=0;const chunks:Buffer[]=[];for await(const c of req){const b=Buffer.from(c);size+=b.length;if(size>maxBytes)fail(413,'Request too large');chunks.push(b)}if(!size)return undefined;if(allowed&&!Object.hasOwn(allowed,mediaType(req.headers['content-type'])))fail(415,'Unsupported request media type');try{return JSON.parse(Buffer.concat(chunks).toString())}catch{fail(400,'Invalid JSON')}}
+async function body(req:IncomingMessage,maxBytes:number,allowed?:Record<string,unknown>){let size=0;const chunks:Buffer[]=[];for await(const c of req){const b=Buffer.from(c);size+=b.length;if(size>maxBytes)fail(413,'Request too large');chunks.push(b)}if(!size)return undefined;if(allowed&&!Object.hasOwn(allowed,mediaType(req.headers['content-type'])))fail(415,'Unsupported request media type');if(allowed&&mediaType(req.headers['content-type'])===FORM_MEDIA)return decodeForm(Buffer.concat(chunks));try{return JSON.parse(Buffer.concat(chunks).toString())}catch{fail(400,'Invalid JSON')}}
 function send(res:ServerResponse,status:number,data?:any,headers:Row={}){if(!Number.isInteger(status)||status<200||status>599)fail(500,'Invalid response status');const payload=data===undefined?undefined:JSON.stringify(data);for(const [k,v] of Object.entries(headers)){if(!['content-length','transfer-encoding','connection'].includes(k.toLowerCase()))res.setHeader(k,String(v))}if(payload!==undefined&&!res.hasHeader('content-type'))res.setHeader('content-type','application/json');res.statusCode=status;res.end(payload)}
 const errorResponse=(error:unknown)=>({status:error instanceof HttpError?error.status:500,body:{error:error instanceof HttpError?error.message:'Internal simulation error'}});
 const queryObject=(url:URL)=>Object.fromEntries(url.searchParams);
@@ -87,7 +88,7 @@ export async function createRuntime(directory:string){
     if(!target.startsWith('/')||target.startsWith('//')||!op.regex.test(target))fail(400,'Invalid operation path');
     const qs=new URLSearchParams();for(const [key,value] of Object.entries(query)){if(!['string','number','boolean'].includes(typeof value))fail(400,'Expected scalar query parameter');qs.set(key,String(value))}
     const forwarded:Record<string,string>={};for(const [key,value] of Object.entries(headers)){const name=key.toLowerCase();if(typeof value!=='string'||['host','virtual-client','connection','content-length','transfer-encoding','upgrade','expect','trailer','te','x-virtual-api-explorer-ticket'].includes(name)||Object.hasOwn(forwarded,name))fail(400,'Invalid explorer header');try{validateHeaderName(key);validateHeaderValue(key,value)}catch{fail(400,'Invalid explorer header')}forwarded[name]=value}
-    forwarded['virtual-client']=input.clientId;const payload=input.body===undefined?undefined:JSON.stringify(input.body);if(payload!==undefined){forwarded['content-type']??=preferredJsonMedia(op.op.requestBody?.content)??'application/json';forwarded['content-length']=String(Buffer.byteLength(payload))}
+    forwarded['virtual-client']=input.clientId;let payload:string|undefined;if(input.body!==undefined){forwarded['content-type']??=preferredJsonMedia(op.op.requestBody?.content)??'application/json';payload=mediaType(forwarded['content-type'])===FORM_MEDIA?encodeForm(input.body):JSON.stringify(input.body);forwarded['content-length']=String(Buffer.byteLength(payload))}
     const address=api.address();if(!address||typeof address==='string')fail(503,'Simulation listener unavailable');
     const ticket=randomUUID();explorerAdmissions.set(ticket,h.id);forwarded['x-virtual-api-explorer-ticket']=ticket;
     const result=await new Promise<Row>((ok)=>{
