@@ -1,28 +1,68 @@
 import {randomUUID} from 'node:crypto';
-import {fail,matches,clone} from './state.ts';
+import {validateHeaderName,validateHeaderValue} from 'node:http';
+import {fail,matches,clone,jsonValue,jsonEqual} from './state.ts';
 import type {Row} from './state.ts';
+type HookLimits={maxRules:number;maxRuleBytes:number;maxDelayMs:number};
+const defaults:HookLimits={maxRules:1000,maxRuleBytes:64000,maxDelayMs:60000};
+function object(value:any){return value!==null&&typeof value==='object'&&!Array.isArray(value)}
+function selectorMatch(actual:any,filter:Row){return Object.entries(filter).every(([key,value])=>{
+ let current=actual;for(const part of key.split('.')){if(current===null||typeof current!=='object'||!Object.hasOwn(current,part))return false;current=current[part]}return jsonEqual(current,value);
+})}
 export class Controls {
   rules=new Map<string,Row>(); pending=new Map<string,{data:Row,finish:(x:Row)=>void}>();
-  private interceptionTimeoutMs:number;
+  private interceptionTimeoutMs:number;private limits:HookLimits;
   private log:(event:string,details:Row)=>void;
-  constructor(log:(event:string,details:Row)=>void,interceptionTimeoutMs=300000){this.log=log;this.interceptionTimeoutMs=interceptionTimeoutMs}
-  add(rule:Row){
-    if(this.rules.size>=1000)fail(507,'Rule capacity exceeded');
-    if(!['BEFORE','AFTER'].includes(rule.phase)||!['ERROR','DELAY','DROP','INTERCEPT','RESPONSE'].includes(rule.action?.type))fail(400,'Invalid rule');
-    if(rule.remainingMatches!==undefined&&(!Number.isSafeInteger(rule.remainingMatches)||rule.remainingMatches<1))fail(400,'Invalid occurrence limit');
-    if(rule.selectors!==undefined&&(!rule.selectors||typeof rule.selectors!=='object'||Array.isArray(rule.selectors)||Object.entries(rule.selectors).some(([k,v])=>!['headers','path','params','query','body'].includes(k)||!v||typeof v!=='object'||Array.isArray(v))))fail(400,'Invalid selectors');if(rule.priority!==undefined&&!Number.isSafeInteger(rule.priority))fail(400,'Invalid priority');if(Buffer.byteLength(JSON.stringify(rule))>64000)fail(413,'Rule too large');const a=rule.action;if(a.type==='RESPONSE'&&(!Number.isInteger(a.status)||a.status<200||a.status>599))fail(400,'Invalid response status');if(a.type==='ERROR'&&(!Number.isInteger(a.status)||a.status<400||a.status>599))fail(400,'Invalid error status');
-    if(a.type==='DELAY'&&(!Number.isInteger(a.delayMs)||a.delayMs<0||a.delayMs>60000))fail(400,'Invalid delay');
-    if(a.type==='INTERCEPT'&&a.timeoutMs!==undefined&&(!Number.isInteger(a.timeoutMs)||a.timeoutMs<1||a.timeoutMs>2147483647))fail(400,'Invalid timeout');
-    const id=randomUUID();const item:Row={...clone(rule),id};this.rules.set(id,item);this.log('HOOK_REGISTERED',{hookId:id,virtualHost:item.virtualHost});return item;
+  constructor(log:(event:string,details:Row)=>void,interceptionTimeoutMs=300000,limits:Partial<HookLimits>={}){
+   this.log=log;this.interceptionTimeoutMs=interceptionTimeoutMs;this.limits={...defaults,...limits};
+   if(Object.values(this.limits).some(n=>!Number.isSafeInteger(n)||n<1)||this.limits.maxDelayMs>2147483647)fail(400,'Invalid hook limits');
   }
-  remove(id:string){if(!this.rules.delete(id))fail(404,'Hook not found');this.log('HOOK_REMOVED',{hookId:id})}
-  clearHost(id:string){for(const [key,r] of this.rules)if(r.virtualHost===id)this.rules.delete(key);for(const p of this.pending.values())if(p.data.virtualHost===id)p.finish({type:'DROP'})}
-  select(phase:string,ctx:Row){const candidates=[...this.rules.values()].filter(r=>r.phase===phase&&(!r.virtualHost||r.virtualHost===ctx.virtualHost)&&(!r.operationId||r.operationId===ctx.operationId)&&(!r.selectors||Object.entries(r.selectors).every(([part,filter])=>matches(ctx.request[part==='path'?'params':part],part==='headers'?Object.fromEntries(Object.entries(filter as Row).map(([k,v])=>[k.toLowerCase(),v])):filter as Row))));
-    const specificity=(r:Row)=>Number(!!r.virtualHost)+Number(!!r.operationId)+Object.values(r.selectors??{}).reduce<number>((n,x)=>n+Object.keys(x as object).length,0);
-    candidates.sort((a,b)=>specificity(b)-specificity(a)||(b.priority??0)-(a.priority??0));
-    const r=candidates[0];if(r){if(r.remainingMatches!==undefined&&--r.remainingMatches===0)this.rules.delete(r.id);this.log('HOOK_MATCHED',{...ctx.meta,hookId:r.id});return r}return null
+  add(rule:Row){
+   if(!object(rule))fail(400,'Invalid rule');jsonValue(rule);
+   if(this.rules.size>=this.limits.maxRules)fail(507,'Rule capacity exceeded');
+   const virtualHost=rule.virtualHost===undefined?'default':rule.virtualHost;
+   if(typeof virtualHost!=='string'||!virtualHost.trim()||virtualHost.length>256)fail(400,'Invalid virtual host');
+   if(rule.operationId!==undefined&&(typeof rule.operationId!=='string'||!rule.operationId.trim()))fail(400,'Invalid operation');
+   if(!['BEFORE','AFTER'].includes(rule.phase)||!object(rule.action)||!['ERROR','DELAY','DROP','INTERCEPT','RESPONSE'].includes(rule.action.type))fail(400,'Invalid rule');
+   if(rule.remainingMatches!==undefined&&(!Number.isSafeInteger(rule.remainingMatches)||rule.remainingMatches<1))fail(400,'Invalid occurrence limit');
+   if(rule.priority!==undefined&&!Number.isSafeInteger(rule.priority))fail(400,'Invalid priority');
+   const selectors:Row=Object.create(null);
+   if(rule.selectors!==undefined){
+    if(!object(rule.selectors))fail(400,'Invalid selectors');
+    for(const [part,filter] of Object.entries(rule.selectors)){
+     if(!['headers','path','params','query','body'].includes(part)||!object(filter))fail(400,'Invalid selectors');
+     const normalized=part==='path'?'params':part;
+     const target=selectors[normalized]??=Object.create(null);
+     for(const [raw,value] of Object.entries(filter as Row)){
+      const key=part==='headers'?raw.toLowerCase():raw;
+      if(!key||key.split('.').some(x=>!x))fail(400,'Invalid selector path');
+      if(Object.hasOwn(target,key)&&!jsonEqual(target[key],value))fail(400,'Conflicting selector');
+      target[key]=value;
+     }
+    }
+   }
+   const a=rule.action;
+   if(a.type==='RESPONSE'&&(!Number.isInteger(a.status)||a.status<200||a.status>599))fail(400,'Invalid response status');
+   if(a.type==='ERROR'&&(!Number.isInteger(a.status)||a.status<400||a.status>599))fail(400,'Invalid error status');
+   if(a.type==='DELAY'&&(!Number.isInteger(a.delayMs)||a.delayMs<0||a.delayMs>this.limits.maxDelayMs))fail(400,'Invalid delay');
+   if(a.type==='INTERCEPT'&&a.timeoutMs!==undefined&&(!Number.isInteger(a.timeoutMs)||a.timeoutMs<1||a.timeoutMs>2147483647))fail(400,'Invalid timeout');
+   if(a.headers!==undefined){if(!object(a.headers))fail(400,'Invalid headers');for(const [name,value] of Object.entries(a.headers)){if(typeof value!=='string'||['content-length','transfer-encoding','connection'].includes(name.toLowerCase()))fail(400,'Invalid header');try{validateHeaderName(name);validateHeaderValue(name,value)}catch{fail(400,'Invalid header')}}}
+   const id=randomUUID();const item:Row={...clone(rule),virtualHost,selectors:clone(selectors),priority:rule.priority??0,id,matchedCount:0};
+   if(Buffer.byteLength(JSON.stringify(item))>this.limits.maxRuleBytes)fail(413,'Rule too large');
+   this.rules.set(id,item);this.log('HOOK_REGISTERED',{hookId:id,virtualHost,phase:item.phase});return clone(item);
+  }
+  remove(id:string){const r=this.rules.get(id);if(!r)fail(404,'Hook not found');this.rules.delete(id);this.log('HOOK_REMOVED',{hookId:id,virtualHost:r.virtualHost,phase:r.phase})}
+  clearHost(id:string){for(const [key,r] of this.rules)if(r.virtualHost===id){this.rules.delete(key);this.log('HOOK_REMOVED',{hookId:key,virtualHost:id,reason:'HOST_CLEANUP'})}for(const p of this.pending.values())if(p.data.virtualHost===id)p.finish({type:'DROP'})}
+  select(phase:string,ctx:Row){
+   const candidates=[...this.rules.values()].filter(r=>r.phase===phase&&r.virtualHost===(ctx.virtualHost??'default')&&(!r.operationId||r.operationId===ctx.operationId)&&Object.entries(r.selectors).every(([part,filter])=>selectorMatch(ctx.request[part],filter as Row)));
+   const specificity=(r:Row)=>Number(!!r.operationId)+Object.values(r.selectors).reduce<number>((n,x)=>n+Object.keys(x as object).length,0);
+   // Stable sort preserves Map insertion order for equal specificity and priority.
+   candidates.sort((a,b)=>specificity(b)-specificity(a)||b.priority-a.priority);
+   const r=candidates[0];if(!r)return null;
+   r.matchedCount++;if(r.remainingMatches!==undefined&&--r.remainingMatches===0){this.rules.delete(r.id);this.log('HOOK_EXHAUSTED',{...ctx.meta,virtualHost:r.virtualHost,hookId:r.id,phase})}
+   this.log('HOOK_MATCHED',{...ctx.meta,virtualHost:r.virtualHost,hookId:r.id,phase,action:r.action.type,matchedCount:r.matchedCount,remainingMatches:r.remainingMatches});return r;
   }
   async apply(phase:string,ctx:Row,response:Row|undefined,signal:AbortSignal):Promise<Row>{
+    if(signal.aborted)return {type:'DROP',reason:'CANCELLED'};
     const r=this.select(phase,ctx);if(!r)return {type:'CONTINUE'};ctx.applied.push(r.id);const a=r.action;const decision:Row={hookId:r.id,phase,action:a.type};ctx.hookDecisions?.push(decision);const finish=(result:Row)=>{decision.result=result.type;if(result.status!==undefined)decision.status=result.status;if(result.reason)decision.reason=result.reason;return result};
     if(signal.aborted)return finish({type:'DROP',reason:'CANCELLED'});
     if(a.type==='DELAY'){await new Promise<void>(resolve=>{const done=()=>{clearTimeout(timer);signal.removeEventListener('abort',done);resolve()};const timer=setTimeout(done,a.delayMs);signal.addEventListener('abort',done,{once:true})});return finish({type:signal.aborted?'DROP':'CONTINUE'})}
