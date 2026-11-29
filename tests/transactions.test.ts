@@ -41,3 +41,14 @@ test('journal distinguishes hook drop, interception timeout, client disconnect a
  const p=r.transactions.read().entries;assert.deepEqual(p.map(e=>e.outcome),['HOOK_DROP','INTERCEPTION_TIMEOUT','CLIENT_DISCONNECTED','HOST_CANCELLED']);assert.equal(p[0].hookDecisions[0].action,'DROP');assert.equal(p[1].hookDecisions[0].reason,'INTERCEPTION_TIMEOUT');assert.equal(p[3].virtualHost,host.id);assert.equal(p[3].response,null);
  }finally{await r.close()}
 });
+
+test('configured request and handler response limits are independent of journal retention',async()=>{
+ const keys=['REQUEST_BODY_BYTES','HANDLER_RESPONSE_BYTES','TRANSACTION_BYTES','TRANSACTION_ENTRY_BYTES'];const previous=keys.map(k=>process.env[k]);
+ process.env.REQUEST_BODY_BYTES='64';process.env.HANDLER_RESPONSE_BYTES='16';process.env.TRANSACTION_BYTES='10000';process.env.TRANSACTION_ENTRY_BYTES='2000';
+ try{const r=await createRuntime('arenas/example'),ports=await r.start(),url='http://127.0.0.1:'+ports.apiPort+'/items';
+ try{assert.equal((await fetch(url,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({name:'x'.repeat(100)})})).status,413);
+ assert.equal((await fetch(url,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({name:'x'.repeat(30)})})).status,500);
+ assert.equal(r.transactions.read().maxBytes,10000);assert.equal(r.transactions.read().entries.length,2);
+ }finally{await r.close()}
+ }finally{keys.forEach((k,i)=>{if(previous[i]===undefined)delete process.env[k];else process.env[k]=previous[i]})}
+});
