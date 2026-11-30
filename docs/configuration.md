@@ -11,8 +11,8 @@ All values are read at engine startup from environment variables. Numeric settin
 | LOG_BYTES | 2000000 | Application log serialized retention budget |
 | TRANSACTION_BYTES | 100000000 | Global transaction journal serialized retention budget |
 | TRANSACTION_ENTRY_BYTES | 5000000 | Maximum serialized transaction entry, capped by total journal capacity |
-| REQUEST_BODY_BYTES | 1000000 | Incoming JSON body limit, both simulated and management APIs; HTTP 413 on excess |
-| HANDLER_RESPONSE_BYTES | 1000000 | Serialized JSON body limit for JavaScript handler responses; HTTP 500 on excess |
+| REQUEST_BODY_BYTES | 1000000 | Incoming body byte limit, both simulated and management APIs; HTTP 413 on excess |
+| HANDLER_RESPONSE_BYTES | 1000000 | Serialized handler body limit (JSON-compatible representation); HTTP 500 on excess |
 | DATABASE_BYTES | 5000000 | Serialized database capacity per Virtual Host; HTTP 507 on excess |
 | HOST_TTL_SECONDS | 3600 | Default absolute TTL for non-default hosts; max 30 days remaining |
 | CLIENT_TOMBSTONE_TTL_SECONDS | 3600 | Retention of former client associations |
@@ -46,6 +46,8 @@ Docker example (trusted local listeners only):
 docker run --rm -p 127.0.0.1:3000:3000 -p 127.0.0.1:8080:8080 -e TRANSACTION_BYTES=200000000 -e TRANSACTION_ENTRY_BYTES=12000000 -e REQUEST_BODY_BYTES=5000000 -e HANDLER_RESPONSE_BYTES=5000000 virtual-api
 ```
 
-Request and handler response limits protect execution; journal limits protect retention. They are independent. Handler response limit does not apply to deliberate hook overrides or OpenAPI-generated default responses. To retain full 5 MB requests and 5 MB responses together, allocate more than 10 MB per journal entry for metadata. Use synthetic data only.
+Request and handler response limits protect execution; journal limits protect retention. They are independent. Handler validation and wire representation limits are distinct: text and decoded binary output also pass through transport byte checks. Deliberate JSON hook overrides and JSON OpenAPI defaults are not subject to handler validation. To retain full 5 MB requests and 5 MB responses together, allocate more than 10 MB per journal entry for metadata. Use synthetic data only.
+
+See [Deployment](deployment.md) for mounting and Kubernetes operating guidance.
 
 See [Transaction journal](transactions.md), [Application Log](application-log.md), [Virtual Hosts](virtual-hosts.md), [Database](database.md), and [Handlers](handlers.md).

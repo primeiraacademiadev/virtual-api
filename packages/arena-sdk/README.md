@@ -1,9 +1,9 @@
 # @virtual-api/arena-sdk
 
-Public MIT-licensed TypeScript contracts for trusted Virtual API Arena authors. No engine dependency. Node 22+ and ESM. Install after publication:
+Public MIT-licensed TypeScript contracts for trusted Virtual API Arena authors. No engine dependency. Node 22+ and ESM. Install the published package:
 
 ```sh
-npm install @virtual-api/arena-sdk@0.1.0
+npm install @virtual-api/arena-sdk@0.1.1
 ```
 
 Write a handler in TypeScript:

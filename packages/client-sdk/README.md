@@ -3,7 +3,7 @@
 MIT-licensed, dependency-free ESM HTTP client for Virtual API. Node.js 22 or later. Includes JavaScript and TypeScript declarations; no engine source, TypeScript runtime loader or build step is required by consumers.
 
 ```sh
-npm install @virtual-api/client-sdk@0.1.0
+npm install @virtual-api/client-sdk@0.1.1
 ```
 
 ```js
