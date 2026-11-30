@@ -1,67 +1,38 @@
 # Virtual API
 
-API virtualization for automated testing. Virtual API simulates external HTTP APIs from trusted OpenAPI contracts, synthetic fixtures and JavaScript handlers, independently of Virtual Inbox.
+API virtualization for automated testing. Run independent synthetic HTTP providers (Arenas) using OpenAPI, JavaScript handlers, isolated in-memory state, fault injection and observability.
 
-## Architecture
+## Run the published release
 
-- **Engine** — OpenAPI routing, isolated virtual hosts, in-memory databases, hooks, fault injection, interception and observability.
-- **Console** — React interface using the management API.
-- **SDK** — TypeScript client for automated test orchestration.
-- **Arena** — independently maintained provider contract, fixtures, handlers and defaults. The example Arena is supplied; TOConline is a separate delivery.
-
-The simulated API and management API use separate listeners. State is ephemeral; restarting restores the initial Arena data. Only requests without a virtual-client header use the shared default host implicitly; supplied clients require explicit association. This is a trusted test environment, not an authorization boundary or a production service. Use synthetic data only.
-
-## Quick start
-
-Requires Node.js 24 (recommended) and npm.
+Docker is sufficient; no source checkout or npm installation is needed.
 
 ```sh
-npm ci --ignore-scripts
-npm run typecheck
-npm test
-npm run build
-npm start
+docker run --rm --name virtual-api -p 127.0.0.1:3000:3000 -p 127.0.0.1:8080:8080 ghcr.io/primeiraacademiadev/virtual-api:0.1.1@sha256:7c762b9711b37f8cb01f84e645b704d4d774cc4b4af87127fb22b30383e6ac75
 ```
 
-Console and management API: http://127.0.0.1:3000  
-Simulated API: http://127.0.0.1:8080
+In another terminal, run `curl http://127.0.0.1:8080/items`. Open the console at http://127.0.0.1:3000. The simulated API listens on port 8080; management and console listen on 3000.
 
-```sh
-curl http://127.0.0.1:8080/items
-docker build -t virtual-api .
-docker run --rm -p 127.0.0.1:3000:3000 -p 127.0.0.1:8080:8080 virtual-api
-```
+## Choose your path
 
-Set ARENA_DIR to select a different trusted Arena. Do not expose either listener to untrusted networks.
+| Goal | Guide |
+| --- | --- |
+| Run and control a simulator | [Getting started](docs/getting-started.md) |
+| Build and distribute an independent Arena | [Arena tutorial](docs/arena-tutorial.md) |
+| Configure and deploy an instance | [Deployment](docs/deployment.md), [configuration](docs/configuration.md) |
+| Automate scenarios | [Client SDK and API index](docs/sdk.md), [hosts](docs/virtual-hosts.md), [database](docs/database.md), [hooks](docs/hooks.md), [interceptions](docs/interceptions.md) |
+| Inspect requests and behavior | [Console](docs/console.md), [application log](docs/application-log.md), [transactions](docs/transactions.md), [statistics](docs/statistics.md) |
+| Resolve problems | [Troubleshooting](docs/troubleshooting.md) |
+| Implement handlers or contracts | [OpenAPI runtime](docs/arena.md), [handlers](docs/handlers.md), [Arena SDK](packages/arena-sdk/README.md) |
+| Maintain the platform | [Developer guide](docs/implementation.md), [ADRs](docs/adr/README.md), [release](docs/release.md), [changelog](CHANGELOG.md) |
 
-## Documentation
+Reference independent Arena: [TOConline Arena](https://github.com/primeiraacademiadev/tocoline-arena).
 
-- [Release procedure](docs/release.md)
-- [Configuration reference](docs/configuration.md)
+## Architecture and boundaries
 
-- [SDK and standalone acceptance](docs/sdk.md)
-- [Developer guide](docs/implementation.md)
-- [Application Log](docs/application-log.md)
-- [Arena authoring and OpenAPI runtime](docs/arena.md)
-- [Architecture decisions](docs/adr/README.md)
-- [Licensing policy](docs/adr/0008-licensing.md)
+Engine: OpenAPI routing, host-scoped databases and controls. Console: React interface over the management API. Client SDK: external test orchestration. Arena SDK: TypeScript authoring contracts. Arenas are independently distributed provider contracts, handlers and synthetic fixtures.
+
+Requests without virtual-client use Default Host; supplied clients require explicit association (unknown 409, former association 410 while retained). State is ephemeral. This is a trusted testing tool, not a production service, authentication boundary or sandbox. Never expose it to untrusted networks or use real credentials or personal data.
 
 ## Licensing
 
-Engine and console are proprietary. The SDK is MIT-licensed. Arenas are licensed individually; absent an explicit Arena license, no redistribution or other license is granted beyond applicable law. See component notices and the licensing ADR. Third-party dependencies retain their own licenses.
-
-Explicit client association is mandatory when a virtual-client header is supplied. Unknown clients return 409 and retained former associations return 410; neither falls back to default. See [Virtual Hosts](docs/virtual-hosts.md).
-
-See [Host-scoped JSON database](docs/database.md) for configuration, CRUD, filters, reset semantics and management API.
-
-See [JavaScript operation handlers](docs/handlers.md) for context, response validation and independent timeout configuration.
-
-See [Transaction journal](docs/transactions.md) for outcomes, retention, truncation and correlation.
-
-See [Hooks and fault injection](docs/hooks.md) for host isolation, selectors, precedence and limits.
-
-See [Interactive interception](docs/interceptions.md) for manual response control and negative testing.
-
-See [Statistics and monitoring](docs/statistics.md) for aggregate counters, filtering and cardinality limits.
-
-See [Console](docs/console.md) for host contexts, API Explorer and browser tests.
+Engine and console are proprietary; both SDKs are MIT. Arenas are licensed independently; absent an explicit grant, public visibility does not grant redistribution rights. See [licensing ADR](docs/adr/0008-licensing.md) and component notices.

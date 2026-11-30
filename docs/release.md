@@ -33,11 +33,11 @@ For each npm package, configure its trusted publisher as GitHub Actions, owner p
 
 The Release workflow supports manual dispatch from main with an existing tag and target npm, docker or all. The same acceptance gate runs for that exact tag. npm skips already existing package versions so a partially completed two-package publication can be resumed; verify existing versions are the intended packages before resuming. Docker refuses to overwrite existing version tags. If a Docker version is already present, select npm only as needed. Never move a published Git tag; correct release defects with a new version.
 
-The automated npm publishing path cannot be fully validated until the first packages exist and the trusted publisher configuration is established. Record release outcomes in GitHub Releases, including compatibility notes and the published OCI digest.
+Trusted publishing was exercised for 0.1.1; both SDKs became public after registry review. The tag's immediate verification failed; bounded polling was added subsequently on main. Record release outcomes in GitHub Releases, including compatibility notes and the published OCI digest.
 
 ## Consumer acceptance
 
-From an unrelated directory, install the exact npm versions and pull the exact image tag. The TOConline Arena repository will then compile its handlers with the Arena SDK, build a derived image and exercise it using the Client SDK. No Virtual API source clone is allowed for this external acceptance.
+From an unrelated directory, install the exact npm versions and pull the exact image tag. The TOConline Arena repository independently compiles its handlers with the Arena SDK, build a derived image and exercise it using the Client SDK. No Virtual API source clone is allowed for this external acceptance.
 
 ## Registry validation delay
 

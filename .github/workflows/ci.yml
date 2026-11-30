@@ -32,6 +32,8 @@ jobs:
         with:
           node-version: '24'
       - run: npm ci --ignore-scripts
+      - run: node scripts/check-doc-links.mjs
+      - run: node scripts/check-doc-example.mjs
       - run: node scripts/check-release-version.mjs
       - run: npm run typecheck
       - name: Verify publishable Client SDK
@@ -52,6 +54,7 @@ jobs:
           done
           curl --fail --silent http://127.0.0.1:3000/health
           node --experimental-strip-types examples/standalone-acceptance.ts
+          node examples/documented-quickstart.mjs
   browser:
     runs-on: ubuntu-24.04
     steps:
