@@ -33,3 +33,5 @@ try {
 ```
 
 Inspect the host and transaction history in the console before cleanup if desired. TTL is absolute. Use the [SDK index](sdk.md) for more operations, [hooks](hooks.md) for fault semantics and [deployment](deployment.md) for long-lived instances. No production credentials or data.
+
+The [executable copy](../examples/documented-quickstart.mjs) is checked against the snippet and run by CI against the built image.
