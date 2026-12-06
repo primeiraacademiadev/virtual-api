@@ -63,7 +63,7 @@ export class SnapshotStore{
   this.validator(merged);this.stateId=dump.stateId;this.revision=dump.revision;this.lastSavedAt=dump.savedAt;this.lastPayload=JSON.stringify(this.selected(merged));return merged;
  }
  save(capture:()=>Collections|Promise<Collections>,force=false):Promise<Dump|null>{
-  if(this.pending)return Promise.reject(Error('Save already in progress'));
+  if(this.pending!==null)return Promise.reject(Error('Save already in progress'));
   const work=this.write(capture,force);this.pending=work;
   void work.then(()=>{this.pending=null},()=>{this.pending=null});return work;
  }
@@ -89,7 +89,7 @@ export class SnapshotStore{
  }
  start(capture:()=>Collections|Promise<Collections>,onError:(e:unknown)=>void){
   if(this.config.mode!=='auto'||this.timer)return;
-  this.timer=setInterval(()=>{if(!this.pending)void this.save(capture).catch(onError)},this.config.intervalSeconds*1000);this.timer.unref();
+  this.timer=setInterval(()=>{if(this.pending===null)void this.save(capture).catch(onError)},this.config.intervalSeconds*1000);this.timer.unref();
  }
  async stop(){if(this.timer)clearInterval(this.timer);this.timer=undefined;await this.pending?.catch(()=>{})}
 }
