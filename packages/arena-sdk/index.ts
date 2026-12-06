@@ -22,6 +22,7 @@ export interface ArenaManifest {
  version:string;
  openapi:string;
  database?:string;
+ persistence?:{schemaVersion:number;collections:string[];validator?:string};
  bindings?:Record<string,string>;
  hooks?:StartupHook[];
 }
