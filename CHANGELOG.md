@@ -2,6 +2,16 @@
 
 All published Virtual API artifacts share a stable SemVer version. Arena versions are independent. See ADR 0009.
 
+## [0.2.0]
+
+- Add optional manual and periodic full scenario dumps for the Default Host with Arena-declared collections, consistent capture, atomic file publication and configurable retention.
+- Restore and validate the selected dump before admitting simulation requests; expose readiness separately from liveness.
+- Keep isolated hosts, authentication/session collections and runtime controls ephemeral according to Arena configuration.
+- Extend the Arena manifest SDK with persistence declaration and validator.
+- Add persistence management status, save, list and download endpoints. No per-request durability; changes after the last successful dump can be lost.
+
+Compatibility: ephemeral remains the default. Persistent-host resets are refused; missing or invalid saved state fails closed unless initialization is explicitly authorized for a new scenario.
+
 ## [0.1.1]
 
 - Support structured JSON media types, including JSON:API and problem details, with representation-specific request validation (#24).
