@@ -40,7 +40,7 @@ export function jsonEqual(a:any,b:any):boolean{
 function dbFilter(query:Row){jsonObject(query,'filter');const fields=Object.entries(query).map(([key,value])=>{const parts=key.split('.');if(parts.some(k=>!k))fail(400,'Invalid filter path');return {parts,value}});return (row:Row)=>fields.every(({parts,value})=>{let current:any=row;for(const key of parts){if(current===null||typeof current!=='object'||!Object.hasOwn(current,key))return false;current=current[key]}return jsonEqual(current,value)})}
 function collectionName(name:string){if(typeof name!=='string'||!/^[-\w]{1,100}$/.test(name))fail(400,'Invalid collection')}
 export class Database {
- private data:Record<string,Row[]>;private initial:Record<string,Row[]>;private maxBytes:number;
+ private data:Record<string,Row[]>;private initial:Record<string,Row[]>;private maxBytes:number;private resetBlocked=false;
  constructor(seed:Record<string,Row[]>={},maxBytes=5_000_000){
   if(!Number.isSafeInteger(maxBytes)||maxBytes<1)fail(400,'Invalid database capacity');
   jsonObject(seed,'seed');for(const [name,rows] of Object.entries(seed)){collectionName(name);if(!Array.isArray(rows))fail(400,'Expected collection array');for(const row of rows)jsonObject(row,'row')}
@@ -49,7 +49,8 @@ export class Database {
  private check(data:any){if(Buffer.byteLength(JSON.stringify(data))>this.maxBytes)fail(507,'Database capacity exceeded')}
  names(){return Object.keys(this.data)}
  info(){return {bytes:Buffer.byteLength(JSON.stringify(this.data)),maxBytes:this.maxBytes,collections:this.names().map(name=>({name,count:this.data[name].length}))}}
- reset(){this.data=Object.assign(Object.create(null),clone(this.initial))}
+ blockReset(){this.resetBlocked=true}
+ reset(){if(this.resetBlocked)fail(409,'Reset disabled for persistent host');this.data=Object.assign(Object.create(null),clone(this.initial))}
  observed(log:(event:string,details:Row)=>void,guard:()=>void=()=>{}):ArenaDatabase{
   const db=this;return {names(){guard();const result=db.names();log('DATABASE_LIST',{count:result.length});return result},info(){guard();return db.info()},reset(){guard();db.reset();log('DATABASE_RESET',{})},collection(name:string){
    guard();const c=db.collection(name);const invoke=<T>(event:string,fn:()=>T,count:(result:T)=>number):T=>{try{guard();const result=fn();log(event,{collection:name,count:count(result)});return result}catch(e){log('DATABASE_ERROR',{collection:name,operation:event,level:'WARN',status:e instanceof HttpError?e.status:500});throw e}};

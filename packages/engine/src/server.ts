@@ -5,7 +5,8 @@ import {readFile,readdir,realpath} from 'node:fs/promises';
 import {resolve,dirname,join} from 'node:path';
 import {pathToFileURL} from 'node:url';
 import {loadArena,validate,defaultResponse,mediaType,preferredJsonMedia,responseHeaders,FORM_MEDIA} from './arena.ts';
-import {Journal,Hosts,HttpError,fail,matches} from './state.ts';
+import {Database,Journal,Hosts,HttpError,fail,matches} from './state.ts';
+import {OperationGate,SnapshotStore,persistenceConfig} from './persistence.ts';
 import type {Row} from './state.ts';
 import {boundedTransaction} from './transaction.ts';
 import type {Outcome} from './transaction.ts';
@@ -58,6 +59,14 @@ export async function createRuntime(directory:string){
  if([handlerTimeoutMs,interceptionTimeoutMs,consoleTimeoutMs].some(n=>n>2147483647))throw Error('Timeout exceeds timer limit');
  const controls=new Controls(log,interceptionTimeoutMs,{maxRules:envNumber('HOOK_CAPACITY',1000),maxRuleBytes:envNumber('HOOK_RULE_BYTES',64000),maxDelayMs:envNumber('HOOK_MAX_DELAY_MS',60000),maxPending:envNumber('INTERCEPTION_CAPACITY',100)}),stats=new Statistics(envNumber('STATISTICS_GROUP_CAPACITY',10000),runId),active=new Map<string,{host:string,controller:AbortController}>();
  const hosts=new Hosts(arena.seed,log,envNumber('HOST_TTL_SECONDS',3600),id=>{controls.clearHost(id);for(const x of active.values())if(x.host===id)x.controller.abort('HOST_CANCELLED')},envNumber('CLIENT_TOMBSTONE_TTL_SECONDS',3600),envNumber('CLIENT_TOMBSTONE_CAPACITY',10000),envNumber('DATABASE_BYTES',5_000_000));
+ const persistenceSettings=persistenceConfig();
+ const declaration=arena.manifest.persistence;
+ if(persistenceSettings.mode!=='ephemeral'&&!declaration)throw Error('Arena does not declare persistent collections');
+ const persistence=persistenceSettings.mode==='ephemeral'?null:new SnapshotStore(persistenceSettings,declaration!,arena.manifest.name,arena.stateValidator,envNumber('DATABASE_BYTES',5_000_000));
+ const gate=new OperationGate();
+ let lifecycle:'STARTING'|'RESTORING'|'READY'|'FAILED'|'STOPPING'='STARTING',restoreError:string|null=null;
+ const withHost=<T,>(id:string,fn:()=>T|Promise<T>):Promise<T>=>persistence&&id==='default'?gate.run(fn):Promise.resolve().then(fn);
+ const capture=()=>gate.snapshot(()=>{const db=hosts.get('default').db;return Object.fromEntries(db.names().map(n=>[n,db.collection(n).find()]))});
  const sweep=setInterval(()=>hosts.sweep(),250);sweep.unref();
  const registerHook=(rule:Row)=>{if(!rule||typeof rule!=='object'||Array.isArray(rule))fail(400,'Invalid rule');const id=rule.virtualHost===undefined?'default':rule.virtualHost;if(typeof id!=='string'||!id.trim())fail(400,'Invalid virtual host');hosts.get(id);if(rule.operationId!==undefined&&!arena.operations.some(o=>o.id===rule.operationId))fail(400,'Unknown operation');return controls.add(rule)};
  for(const rule of arena.manifest.hooks??[])registerHook(rule);
@@ -72,6 +81,7 @@ export async function createRuntime(directory:string){
   const drop=()=>{outcome=controller.signal.aborted?cancelled():'HOOK_DROP';res.destroy()};
   log('REQUEST_STARTED',meta);
   try{
+   if(lifecycle!=='READY')fail(503,'Simulation engine not ready');
    if(active.size>=200)fail(503,'Concurrent request limit reached');
    const url=new URL(req.url??'/','http://localhost');const op=arena.operations.find(x=>x.method===req.method&&x.regex.test(url.pathname));
    request={...request,rawPath:req.url,path:url.pathname,query:queryObject(url)};meta={...meta,operationId:op?.id??null};
@@ -85,7 +95,7 @@ export async function createRuntime(directory:string){
    if(before.type==='RESPONSE'){response=before;if(before.reason==='INTERCEPTION_TIMEOUT')outcome='INTERCEPTION_TIMEOUT';}
    else {
     if(op.handler){
-     stage='handler';response=await runHandler({handler:op.handler,request:request as HandlerRequest,db,operation:op.op,meta,signal:controller.signal,guard,timeoutMs:handlerTimeoutMs,maxResponseBytes:handlerResponseBytes,log});
+     stage='handler';response=await withHost(host.id,()=>{guard();return runHandler({handler:op.handler,request:request as HandlerRequest,db,operation:op.op,meta,signal:controller.signal,guard,timeoutMs:handlerTimeoutMs,maxResponseBytes:handlerResponseBytes,log})});
     }else{stage='default';response=defaultResponse(op);}
     if(!response||typeof response!=='object')fail(500,'Handler must return response');
     if(controller.signal.aborted){drop();return}
@@ -101,6 +111,23 @@ export async function createRuntime(directory:string){
   try{
    hosts.sweep();const url=new URL(req.url??'/','http://localhost');const p=url.pathname.split('/').filter(Boolean).map(decodeURIComponent);const method=req.method;
    if(method==='GET'&&p[0]==='health')return send(res,200,{runId,status:'ok'});
+   if(method==='GET'&&p[0]==='ready')return send(res,lifecycle==='READY'?200:503,{runId,status:lifecycle,openForRequests:lifecycle==='READY'});
+   if(method==='GET'&&p[0]==='persistence'&&p[1]==='status'&&p.length===2){
+    const status=persistence?.status()??{mode:'ephemeral'};
+    return send(res,200,{...status,lifecycle,restoreError,dirty:persistence&&lifecycle==='READY'?await persistence.dirty(capture):null});
+   }
+   if(p[0]==='persistence'&&p[1]==='dumps'&&method==='GET'&&p.length<=3){
+    if(!persistence)fail(409,'Persistence disabled');
+    if(!p[2])return send(res,200,await persistence.list());
+    if(!/^dump-\d{16}\.json$/.test(p[2])||!(await persistence.list()).includes(p[2]))fail(404,'Dump not found');
+    return send(res,200,await persistence.read(p[2]));
+   }
+   if(p[0]==='persistence'&&p[1]==='save'&&method==='POST'&&p.length===2){
+    if(!persistence)fail(409,'Persistence disabled');if(lifecycle!=='READY')fail(503,'Simulation engine not ready');
+    if(persistence.status().saving)fail(409,'Save already in progress');
+    const dump=await persistence.save(capture,true);return send(res,201,{revision:dump!.revision,savedAt:dump!.savedAt});
+   }
+   if(lifecycle!=='READY'&&!(method==='GET'&&(url.pathname==='/'||url.pathname.startsWith('/assets/')||['logs','project'].includes(p[0]))))fail(503,'Simulation engine not ready');
    if(method==='GET'&&p[0]==='project')return send(res,200,{manifest:arena.manifest,runId,timeouts:{handlerTimeoutMs,interceptionTimeoutMs,consoleTimeoutMs}});
    if(method==='GET'&&p[0]==='endpoints')return send(res,200,endpoints());
    // Public same-origin explorer gateway: only a loaded operation on the local simulation listener.
@@ -147,7 +174,7 @@ export async function createRuntime(directory:string){
     if(!p[2]&&method==='GET')return send(res,200,hosts.describe(h));
     if(!p[2]&&method==='DELETE'){hosts.remove(h.id);return send(res,204)}
     if(p[2]==='extend-ttl'&&method==='POST')return send(res,200,hosts.extend(h.id,(await body(req,requestBodyBytes))?.durationSeconds));
-    if(p[2]==='reset'&&method==='POST'){hosts.reset(h.id);return send(res,204)}
+    if(p[2]==='reset'&&method==='POST'){if(persistence&&h.id==='default')fail(409,'Reset disabled for persistent host');hosts.reset(h.id);return send(res,204)}
     if(p[2]==='clients'){
      if(method==='GET')return send(res,200,[...h.clients]);
      if(method==='POST'){hosts.associate(h.id,(await body(req,requestBodyBytes))?.clientId);return send(res,204)}
@@ -155,6 +182,8 @@ export async function createRuntime(directory:string){
     }
     if(p[2]==='database'){
      const input=['POST','PATCH'].includes(method??'')?await body(req,requestBodyBytes):undefined;
+     return await withHost(h.id,()=>{
+     if(lifecycle!=='READY')fail(503,'Simulation engine not ready');
      const current=hosts.get(h.id),db=current.db;
      const observed=db.observed((event,details)=>log(event,{...details,virtualHost:h.id,source:'management'}),()=>hosts.assertCurrent(current,db));
      if(!p[3]&&method==='GET')return send(res,200,observed.names());
@@ -168,6 +197,7 @@ export async function createRuntime(directory:string){
      if(!p[4]&&method==='PATCH'){if(!input||typeof input!=='object'||Array.isArray(input)||!Object.hasOwn(input,'filter')||!Object.hasOwn(input,'patch'))fail(400,'Expected filter and patch');return send(res,200,{count:c.update(input.filter,input.patch)})}
      if(!p[4]&&method==='DELETE')return send(res,200,{count:c.delete(q)});
      fail(404,'Database endpoint not found');
+     });
     }
    }
    if(method==='GET'&&(url.pathname==='/'||url.pathname.startsWith('/assets/'))){const asset=staticAssets.get(url.pathname);if(!asset)fail(404,'Console asset not found');res.setHeader('content-type',asset.type);res.setHeader('x-content-type-options','nosniff');return res.end(asset.data)}
@@ -176,6 +206,13 @@ export async function createRuntime(directory:string){
  });
  api.requestTimeout=30000;management.requestTimeout=30000;
  const listen=(server:ReturnType<typeof createServer>,port:number,bind:string)=>new Promise<number>((ok,reject)=>{server.once('error',reject);server.listen(port,bind,()=>{server.off('error',reject);ok((server.address() as any).port)})});
- return {api,management,hosts,logs,transactions,controls,stats,async start(apiPort=0,managementPort=0,bind='127.0.0.1'){const a=await listen(api,apiPort,bind);try{return {apiPort:a,managementPort:await listen(management,managementPort,bind)}}catch(e){api.close();throw e}},async close(){log('ENGINE_STOPPING');clearInterval(sweep);for(const x of active.values())x.controller.abort('ENGINE_CANCELLED');for(const s of streams)s.end();await Promise.all([api,management].map(s=>new Promise<void>(ok=>{s.close(()=>ok());s.closeAllConnections()})))}};
+ return {api,management,hosts,logs,transactions,controls,stats,async start(apiPort=0,managementPort=0,bind='127.0.0.1'){
+  const a=await listen(api,apiPort,bind);let m:number;try{m=await listen(management,managementPort,bind)}catch(e){api.close();throw e}
+  if(persistence){lifecycle='RESTORING';try{const restored=await persistence.restore(arena.seed);const db=new Database(restored,envNumber('DATABASE_BYTES',5_000_000));db.blockReset();hosts.get('default').db=db;
+   lifecycle='READY';persistence.start(capture,()=>log('PERSISTENCE_SAVE_FAILED',{level:'ERROR'}));
+  }catch(e){restoreError=e instanceof Error?e.message:String(e);lifecycle='FAILED';log('PERSISTENCE_RESTORE_FAILED',{level:'ERROR'})}}
+  else lifecycle='READY';
+  return {apiPort:a,managementPort:m};
+ },async close(){lifecycle='STOPPING';log('ENGINE_STOPPING');clearInterval(sweep);for(const x of active.values())x.controller.abort('ENGINE_CANCELLED');for(const s of streams)s.end();await persistence?.stop();await Promise.all([api,management].map(s=>new Promise<void>(ok=>{s.close(()=>ok());s.closeAllConnections()})))}};
 }
 if(process.argv[1]&&import.meta.url===pathToFileURL(resolve(process.argv[1])).href){const runtime=await createRuntime(process.env.ARENA_DIR??'arenas/example');const ports=await runtime.start(envNumber('API_PORT',8080),envNumber('MANAGEMENT_PORT',3000),process.env.BIND_ADDRESS??'127.0.0.1');console.log(JSON.stringify(ports));for(const signal of ['SIGINT','SIGTERM'])process.once(signal,()=>{void runtime.close().then(()=>process.exit(0))})}

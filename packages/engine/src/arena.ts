@@ -16,7 +16,7 @@ const own=(x:any,k:string)=>Object.hasOwn(x??{},k);
 const makeAjv=(coerceTypes:boolean)=>{const a=new Ajv({strict:false,coerceTypes,allErrors:true});addFormats(a);return a};
 export const manifestSchema={
  type:'object',additionalProperties:false,required:['name','version','openapi'],
- properties:{name:{type:'string',minLength:1,maxLength:256},version:{type:'string',minLength:1,maxLength:128},openapi:{type:'string',minLength:1},database:{type:'string',minLength:1},bindings:{type:'object',additionalProperties:{type:'string',minLength:1}},hooks:{type:'array',maxItems:1000,items:{type:'object',required:['phase','action'],properties:{phase:{enum:['BEFORE','AFTER']},action:{type:'object',required:['type'],properties:{type:{enum:['ERROR','DELAY','DROP','INTERCEPT','RESPONSE']}}}}}}}
+ properties:{name:{type:'string',minLength:1,maxLength:256},version:{type:'string',minLength:1,maxLength:128},openapi:{type:'string',minLength:1},database:{type:'string',minLength:1},persistence:{type:'object',additionalProperties:false,required:['schemaVersion','collections'],properties:{schemaVersion:{type:'integer',minimum:1},collections:{type:'array',minItems:1,uniqueItems:true,items:{type:'string',pattern:'^[-\\w]{1,100}$'}},validator:{type:'string',minLength:1}}},bindings:{type:'object',additionalProperties:{type:'string',minLength:1}},hooks:{type:'array',maxItems:1000,items:{type:'object',required:['phase','action'],properties:{phase:{enum:['BEFORE','AFTER']},action:{type:'object',required:['type'],properties:{type:{enum:['ERROR','DELAY','DROP','INTERCEPT','RESPONSE']}}}}}}}
 };
 function schema(s:any):any{
  if(!object(s))return s;
@@ -93,7 +93,13 @@ export async function loadArena(directory:string){
  const seed:Record<string,any[]>=Object.create(null);const dbPath=manifest.database??'database';
  let files:string[]=[];try{files=await readdir(await safe(dbPath))}catch(e:any){if(e.code!=='ENOENT'||manifest.database!==undefined)throw e}
  for(const f of files.sort((a,b)=>a.localeCompare(b,'en')))if(f.endsWith('.json')){const name=f.slice(0,-5);if(!/^[\w-]{1,100}$/.test(name))throw Error('Invalid collection name '+name);const rows=await read(dbPath+'/'+f);if(!Array.isArray(rows)||rows.some(r=>!object(r)))throw Error('Collection must contain JSON objects '+name);seed[name]=rows}
- return {manifest:manifest as ArenaManifest,doc,operations,seed};
+ let stateValidator:((collections:Record<string,any[]>)=>void)|undefined;
+ if(manifest.persistence?.validator){
+  const file=manifest.persistence.validator;if(!/\.(mjs|js)$/.test(file))throw Error('Unsupported state validator file');
+  stateValidator=(await import(pathToFileURL(await safe(file)).href)).default;
+  if(typeof stateValidator!=='function')throw Error('Invalid state validator');
+ }
+ return {manifest:manifest as ArenaManifest,doc,operations,seed,stateValidator};
 }
 export function validate(operation:any,request:any){
  for(const {p,check} of operation.validators){const source=request[p.in==='header'?'headers':p.in==='path'?'params':p.in];const key=p.in==='header'?p.name.toLowerCase():p.name;const v=source?.[key];if(v===undefined){if(p.required)fail(400,'Missing '+p.name);continue}if(typeof v!=='string'||!check(v))fail(400,'Invalid '+p.name)}
