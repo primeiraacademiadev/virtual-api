@@ -2,6 +2,15 @@
 
 All published Virtual API artifacts share a stable SemVer version. Arena versions are independent. See ADR 0009.
 
+## [0.2.1]
+
+- Improve console Virtual Host navigation with an explicit All hosts scope and compact client details.
+- Introduce correlated HTTP transaction and chronological event views with progressive details, local filters, bounded history, pause/resume and SSE/polling fallback.
+- Preserve history gap and engine restart notices independently of retained records.
+- Add activity model and browser acceptance coverage (#38).
+
+Compatibility: no changes to simulation API contracts, SDK interfaces, persistence format or host association semantics. Existing persistent scenario dumps remain compatible; runtime logs and transactions remain ephemeral.
+
 ## [0.2.0]
 
 - Add optional manual and periodic full scenario dumps for the Default Host with Arena-declared collections, consistent capture, atomic file publication and configurable retention.
